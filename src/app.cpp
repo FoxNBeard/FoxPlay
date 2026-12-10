@@ -254,8 +254,10 @@ void App::StartTestVideo(const char *path)
 						size_t a0 = st[k], e = k + 1 < st.size() ? st[k + 1] : n;
 						size_t hp = a0 + (b[a0 + 2] == 1 ? 3 : 4);
 						int t = (b[hp] >> 1) & 0x3f;
-						if(first || t < 32 || t > 34)
+						if(t < 32 || t > 34)
 							o.insert(o.end(), b + a0, b + e);
+						else if(first)
+							replay.PushVideo(b + a0, e - a0);   // like the PS5: parameter sets in their own packet first
 					}
 					(void)i;
 					first = false;
@@ -1001,7 +1003,10 @@ void App::HandleKey(const SDL_KeyboardEvent &k)
 	else if(k.key == SDLK_F12)
 		Screenshot();
 	else if(k.key == SDLK_F10)
+	{
+		Log("F10: save clip");
 		SaveClip();
+	}
 	else if(k.key == SDLK_F1)
 	{
 		GetSettings().show_stats = !GetSettings().show_stats;

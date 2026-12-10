@@ -11,6 +11,7 @@ extern "C" {
 #include <wincodec.h>
 
 #include <cstring>
+#include <map>
 #include <ctime>
 
 namespace fp {
@@ -139,7 +140,7 @@ static bool IsKeyframe(const uint8_t *b, size_t n, bool h265)
 // Collects the stream's parameter sets (H.265 VPS/SPS/PPS, H.264 SPS/PPS) from an access unit as Annex-B.
 // The PS5 sends them with the very first picture only; later start points (requested IDR frames) come without,
 // so a clip needs them added back or no player can decode it.
-static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265)
+static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265, std::map<int, std::vector<uint8_t>> *by_type = nullptr)
 {
 	std::vector<uint8_t> out;
 	std::vector<size_t> starts;   // payload starts
@@ -150,6 +151,12 @@ static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265)
 			size_t p = i + (b[i + 2] == 1 ? 3 : 4);
 			heads.push_back(i);
 			starts.push_back(p);
+			if(p < n)
+			{
+				int t = h265 ? (b[p] >> 1) & 0x3f : b[p] & 0x1f;
+				if(h265 ? t < 32 : (t >= 1 && t <= 5))
+					break;   // the picture starts here: nothing more to find (keeps this cheap for every frame)
+			}
 			i = p - 1;
 		}
 	for(size_t k = 0; k < starts.size(); k++)
@@ -158,6 +165,9 @@ static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265)
 		if(p >= n)
 			break;
 		int t = h265 ? (b[p] >> 1) & 0x3f : b[p] & 0x1f;
+		bool vcl = h265 ? t < 32 : (t >= 1 && t <= 5);
+		if(vcl)
+			break;   // parameter sets come before the picture; don't scan the picture data
 		bool ps = h265 ? (t >= 32 && t <= 34) : (t == 7 || t == 8);
 		if(!ps)
 			continue;
@@ -165,6 +175,8 @@ static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265)
 		static const uint8_t sc[4] = { 0, 0, 0, 1 };
 		out.insert(out.end(), sc, sc + 4);
 		out.insert(out.end(), b + p, b + end);
+		if(by_type)
+			(*by_type)[t] = std::vector<uint8_t>(b + p, b + end);
 	}
 	return out;
 }
@@ -190,9 +202,11 @@ void Replay::Reset(int secs)
 	video.clear();
 	audio.clear();
 	params.clear();
+	param_nals.clear();
 	seconds = secs;
 	last_key_ms = last_request_ms = key_gap_logged_ms = -1;
 	keys_seen = 0;
+	diag_packets = 0;
 }
 
 void Replay::Prune(double now)
@@ -219,11 +233,42 @@ void Replay::PushVideo(const uint8_t *buf, size_t size)
 		return;
 	double now = NowMs();
 	bool key = IsKeyframe(buf, size, h265);
+	if(diag_packets < 3)
+	{
+		// one-time diagnostics: what the first packets of a session contain (NAL unit types)
+		std::string types;
+		for(size_t i = 0; i + 4 < size && types.size() < 60; i++)
+			if(!buf[i] && !buf[i + 1] && buf[i + 2] == 1)
+			{
+				types += std::to_string(h265 ? (buf[i + 3] >> 1) & 0x3f : buf[i + 3] & 0x1f) + " ";
+				i += 2;
+			}
+		Log("Replay: packet %d, %zu bytes, NAL types %s%s", diag_packets, size, types.c_str(), key ? "(start point)" : "");
+		diag_packets++;
+	}
 	auto data = std::make_shared<std::vector<uint8_t>>(buf, buf + size);
-	std::vector<uint8_t> ps = key ? ParamSets(buf, size, h265) : std::vector<uint8_t>();
+	// any packet may carry them (the PS5 can send them in their own packet ahead of the picture)
+	std::map<int, std::vector<uint8_t>> found;
+	ParamSets(buf, size, h265, &found);
 	std::lock_guard<std::mutex> l(mutex);
-	if(!ps.empty())
-		params = std::move(ps);
+	if(!found.empty())
+	{
+		// keep the newest of each kind (they may arrive one per packet); stored in decoding order by type number
+		for(auto &f : found)
+			param_nals[f.first] = std::move(f.second);
+		std::vector<uint8_t> all;
+		static const uint8_t sc[4] = { 0, 0, 0, 1 };
+		for(auto &pn : param_nals)
+		{
+			all.insert(all.end(), sc, sc + 4);
+			all.insert(all.end(), pn.second.begin(), pn.second.end());
+		}
+		bool complete = h265 ? param_nals.size() >= 3 : param_nals.size() >= 2;
+		if(complete && params.empty())
+			Log("Replay: parameter sets found (%zu bytes)", all.size());
+		if(complete)
+			params = std::move(all);
+	}
 	if(key)
 	{
 		if(last_key_ms >= 0 && keys_seen < 6)
@@ -261,7 +306,9 @@ bool Replay::WantsKeyframe(double now)
 	if(seconds <= 0)
 		return false;
 	std::lock_guard<std::mutex> l(mutex);
-	double age = last_key_ms < 0 ? 1e9 : now - last_key_ms;
+	if(last_key_ms < 0)
+		return false;   // the session's first picture is a start point anyway
+	double age = now - last_key_ms;
 	if(age < kKeyRequestAfterMs || (last_request_ms >= 0 && now - last_request_ms < kKeyRequestEveryMs))
 		return false;
 	last_request_ms = now;

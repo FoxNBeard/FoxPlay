@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -61,7 +62,9 @@ private:
 	int a_channels = 2, a_rate = 48000, a_frame = 480;
 	double last_key_ms = -1, last_request_ms = -1, key_gap_logged_ms = -1;
 	int keys_seen = 0;
-	std::vector<uint8_t> params;   // latest parameter sets (Annex-B), see ParamSets()
+	int diag_packets = 0;
+	std::vector<uint8_t> params;   // latest complete parameter sets (Annex-B), see ParamSets()
+	std::map<int, std::vector<uint8_t>> param_nals;   // newest NAL per parameter-set type
 	std::atomic<bool> saving{false};
 	std::thread worker;
 };

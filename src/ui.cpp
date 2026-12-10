@@ -767,8 +767,8 @@ static void DrawHome(App &app)
 		pads.resize(2);
 	std::string title = found && GetSettings().FindProfile(h.running_titleid) ? h.running_titleid : GetSettings().active_profile;
 	GameProfile *gp = GetSettings().FindProfile(title);
-	std::string chips[1] = { std::string(ICON_VIDEO) + "  " + (gp ? gp->name + " profile  \xC2\xB7  " : std::string()) +
-		ProfileSummary(GetSettings().For(title)) };
+	std::string chips[1] = { std::string(ICON_VIDEO) + "  " + (gp ? gp->name + "  \xC2\xB7  " : std::string()) +
+		ProfileSummary(GetSettings().For(title)) + (GetSettings().profiles.empty() ? "" : "   \xEE\x9C\x8E") };   // E70E chevron up
 	int n = 1;
 	float total = 0;
 	if(pads.empty())
@@ -794,30 +794,107 @@ static void DrawHome(App &app)
 		{
 			// click the chip to pick the game profile Play will use
 			ImGui::SetCursorScreenPos(a2);
-			if(ImGui::InvisibleButton("##profilechip", ImVec2(b2.x - a2.x, b2.y - a2.y)))
+			static bool test_open = TestEnv("FOXPLAY_TEST_PICKER") != nullptr;
+			if(ImGui::InvisibleButton("##profilechip", ImVec2(b2.x - a2.x, b2.y - a2.y)) || test_open)
+			{
 				ImGui::OpenPopup("##profilepick");
+				test_open = false;   // test hook: open once
+			}
 			if(ImGui::IsItemHovered())
 			{
 				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
 				dl->AddRect(a2, b2, Col(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.6f)), S(16), 0, S(1));
 			}
-			if(ImGui::BeginPopup("##profilepick"))
+			static double opened_at = 0;
+			if(ImGui::IsPopupOpen("##profilepick") && opened_at == 0)
+				opened_at = ImGui::GetTime();
+			// styled like the rest of FoxPlay: a rounded glass card that rises just above the chip
+			Settings &st = GetSettings();
+			float rowh = S(36), pw = std::max(b2.x - a2.x, S(260));
+			float anim = std::min(1.0f, (float)(ImGui::GetTime() - opened_at) / 0.14f);
+			float ease = 1 - (1 - anim) * (1 - anim);
+			ImGui::SetNextWindowPos(ImVec2(a2.x, a2.y - S(10) + (1 - ease) * S(8)), ImGuiCond_Always, ImVec2(0, 1));
+			ImGui::SetNextWindowSize(ImVec2(pw, 0));
+			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(S(8), S(8)));
+			ImGui::PushStyleVar(ImGuiStyleVar_PopupRounding, S(16));
+			ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, S(1));
+			ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, S(2)));
+			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ease);
+			ImGui::PushStyleColor(ImGuiCol_PopupBg, ImVec4(t.surface.x, t.surface.y, t.surface.z, 0.97f));
+			ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, t.dark ? 0.12f : 0.6f));
+			if(ImGui::BeginPopup("##profilepick", ImGuiWindowFlags_NoMove))
 			{
-				Settings &st = GetSettings();
-				ImGui::TextDisabled("Game profile for Play");
-				if(ImGui::Selectable("Default", st.active_profile.empty()))
+				ImDrawList *pd = ImGui::GetWindowDrawList();
+				ImGui::Dummy(ImVec2(0, S(4)));
+				ImGui::SetCursorPosX(S(14));
+				ImGui::PushFont(app.fonts.strong);
+				ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
+				ImGui::SetWindowFontScale(0.85f);
+				ImGui::TextUnformatted("GAME PROFILE");
+				ImGui::SetWindowFontScale(1.0f);
+				ImGui::PopStyleColor();
+				ImGui::PopFont();
+				ImGui::Dummy(ImVec2(0, S(4)));
+				auto row = [&](const char *id, const std::string &label, bool active, const char *icon) -> bool {
+					ImVec2 p0 = ImGui::GetCursorScreenPos();
+					float w = ImGui::GetContentRegionAvail().x;
+					bool hit = ImGui::InvisibleButton(id, ImVec2(w, rowh));
+					bool hov = ImGui::IsItemHovered();
+					ImVec2 p1(p0.x + w, p0.y + rowh);
+					if(active)
+						pd->AddRectFilled(p0, p1, Col(t.accent, 0.16f), S(10));
+					else if(hov)
+						pd->AddRectFilled(p0, p1, Col(ImVec4(1, 1, 1, t.dark ? 0.06f : 0.5f)), S(10));
+					if(hov)
+						ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+					float tx = p0.x + S(14);
+					if(icon)
+					{
+						ImVec2 is = TextSize(app.fonts.ui, 14, icon);
+						pd->AddText(app.fonts.ui, S(14), Snap(ImVec2(tx, p0.y + (rowh - is.y) / 2)), Col(t.text_dim), icon);
+						tx += S(26);
+					}
+					ImVec2 ts = TextSize(app.fonts.ui, 14, label.c_str());
+					pd->AddText(app.fonts.ui, S(14), Snap(ImVec2(tx, p0.y + (rowh - ts.y) / 2)), Col(active ? t.text : (hov ? t.text : t.text_dim)), label.c_str());
+					if(active)
+					{
+						ImVec2 cs = TextSize(app.fonts.ui, 13, "");
+						pd->AddText(app.fonts.ui, S(13), Snap(ImVec2(p1.x - S(14) - cs.x, p0.y + (rowh - cs.y) / 2)), Col(t.accent), "");   // E73E check
+					}
+					return hit;
+				};
+				bool pick = false;
+				if(row("##pdef", "Default", st.active_profile.empty(), nullptr))
 				{
 					st.active_profile.clear();
-					st.Save();
+					pick = true;
 				}
 				for(auto &p : st.profiles)
-					if(ImGui::Selectable((p.name + "##" + p.title_id).c_str(), st.active_profile == p.title_id))
+					if(row(("##p" + p.title_id).c_str(), p.name, st.active_profile == p.title_id, nullptr))
 					{
 						st.active_profile = p.title_id;
-						st.Save();
+						pick = true;
 					}
+				ImVec2 sp = ImGui::GetCursorScreenPos();
+				ImGui::Dummy(ImVec2(0, S(9)));
+				pd->AddLine(ImVec2(sp.x + S(8), sp.y + S(5)), ImVec2(sp.x + ImGui::GetContentRegionAvail().x - S(8), sp.y + S(5)),
+					Col(ImVec4(1, 1, 1, t.dark ? 0.08f : 0.5f)), S(1));
+				if(row("##pmanage", "Manage profiles", false, ICON_SETTINGS))
+				{
+					ImGui::CloseCurrentPopup();
+					app.screen = Screen::Settings;
+				}
+				if(pick)
+				{
+					st.Save();
+					ImGui::CloseCurrentPopup();
+				}
 				ImGui::EndPopup();
 			}
+			else
+				opened_at = 0;
+			ImGui::PopStyleColor(2);
+			ImGui::PopStyleVar(5);
 		}
 		x = b2.x + S(10);
 	}

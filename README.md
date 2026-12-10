@@ -27,6 +27,7 @@
 - **Sign in with PlayStation.** Pair your PS5 by signing in. No 8-digit codes or Account IDs to look up (the code method is still there as a backup).
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.
 - **Controller status.** Battery level, USB/Bluetooth, and a light that flashes on every button press, on the home screen and while playing.
+- **Screenshots and clips.** F12 saves a full-quality screenshot (no menus on it). Turn on *Instant replay* and F10 saves the last 15, 30 or 60 seconds as an MP4, straight from the stream with no quality loss.
 - **Live stats.** Press F1 to see frame rate, latency and dropped frames.
 - **Automatic updates.** FoxPlay tells you when a new version is out; one click downloads, checks and installs it, then FoxPlay restarts.
 
@@ -56,6 +57,8 @@ FoxPlay installs for your Windows user only (no admin rights needed). Everything
 | Move the mouse | Control bar: full screen, settings, stats, disconnect |
 | **Ctrl+O** or hold **L1 + R1 + L3 + R3** | Stream menu: resume, controller status, settings, rest mode, disconnect |
 | **F1** | Stats overlay |
+| **F12** | Screenshot (Pictures › FoxPlay) |
+| **F10** | Save a clip of the last moments (Videos › FoxPlay; turn on *Instant replay* in Settings) |
 | **F11** | Full screen on/off |
 
 ## Requirements

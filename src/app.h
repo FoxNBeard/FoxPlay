@@ -12,6 +12,7 @@
 #include <chiaki/regist.h>
 #include "psn.h"
 #include "updater.h"
+#include "capture.h"
 #include <imgui.h>
 
 #include <atomic>
@@ -114,6 +115,13 @@ public:
 	Discovery discovery;
 	Gamepads gamepads;
 	Updater updater;
+	Replay replay;
+	void Screenshot();
+	void SaveClip();
+	double capture_flash = 0;           // when a screenshot/clip was taken (UI flash)
+	std::mutex post_mutex;
+	std::vector<std::pair<std::string, bool>> posted_toasts;   // from worker threads
+	void PostToast(const std::string &msg, bool error) { std::lock_guard<std::mutex> l(post_mutex); posted_toasts.push_back({ msg, error }); }
 	// why the last session ended, when it wasn't the user's choice (home shows it + a Reconnect button)
 	enum class EndKind { None, PS5Closed, ConnectionLost, NoAnswer, InUse, PS5Problem, NeedsUpdate };
 	struct EndInfo

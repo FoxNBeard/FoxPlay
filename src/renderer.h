@@ -6,8 +6,10 @@
 #include <d3d11_1.h>
 #include <dxgi1_6.h>
 
+#include <cstdint>
 #include <mutex>
 #include <string>
+#include <vector>
 
 struct AVFrame;
 
@@ -42,6 +44,7 @@ public:
 
 	void BeginFrame(float r, float g, float b);    // binds + clears the backbuffer
 	bool DrawVideo(AVFrame *frame, float sharpen);   // full-window, aspect-correct letterbox
+	bool CaptureFrame(AVFrame *frame, std::vector<uint8_t> *bgra, int *w, int *h);
 	// UI: draw ImGui into UiTarget(), then CompositeUi(). In SDR the target is the backbuffer itself;
 	// in HDR it's an 8-bit sRGB layer that gets converted to PQ at the SDR white level.
 	ID3D11RenderTargetView *UiTarget();
@@ -57,6 +60,7 @@ public:
 	bool FullscreenOptimized();          // is DXGI flipping us directly (no DWM copy)? best effort
 
 private:
+	bool DrawVideoTo(AVFrame *frame, float sharpen, ID3D11RenderTargetView *target, int tw, int th, bool sdr_capture);
 	bool CreateTarget();
 	bool CreatePipeline();
 	bool EnsureUiLayer();

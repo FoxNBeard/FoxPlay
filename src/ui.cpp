@@ -942,6 +942,30 @@ static void DrawSettings(App &app)
 	}
 	EndCard();
 
+	SectionTitle("Screenshots and clips");
+	BeginCard("##captures");
+	{
+		static const char *rp[] = { "Off", "15 s", "30 s", "60 s" };
+		int ri = s.replay_seconds == 15 ? 1 : s.replay_seconds == 30 ? 2 : s.replay_seconds == 60 ? 3 : 0;
+		char hint[160];
+		int secs_for_hint = ri == 0 ? 30 : s.replay_seconds;
+		snprintf(hint, sizeof(hint), "Keeps the last moments of the stream so F10 can save them as a clip (about %d MB of memory at your bitrate)",
+			(int)((double)secs_for_hint * s.bitrate_kbps / 8.0 / 1024.0));
+		if(Segmented("Instant replay", &ri, rp, 4, hint))
+		{
+			static const int v[] = { 0, 15, 30, 60 };
+			s.replay_seconds = v[ri];
+			changed = true;
+		}
+		ImGui::TextDisabled("F12: screenshot to Pictures \xE2\x80\xBA FoxPlay    F10: clip to Videos \xE2\x80\xBA FoxPlay");
+		if(ImGui::Button("Open screenshots"))
+			ShellExecuteW(nullptr, L"open", ScreenshotDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+		ImGui::SameLine();
+		if(ImGui::Button("Open clips"))
+			ShellExecuteW(nullptr, L"open", ClipDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+	}
+	EndCard();
+
 	SectionTitle("Consoles");
 	BeginCard("##consoles");
 	{
@@ -1421,6 +1445,19 @@ static void DrawMenu(App &app, float m)
 		app.screen = Screen::Settings;
 	}
 	ImGui::Dummy(ImVec2(0, S(2)));
+	{
+		// captures: screenshot + clip side by side
+		float hw = (bw - S(8)) / 2;
+		if(BigButton("##shot", "\xEE\x9C\xA2", "Screenshot", ImVec2(hw, S(36)), false))
+			app.Screenshot();
+		ImGui::SameLine(0, S(8));
+		std::string cl = app.replay.Enabled() ? "Save clip" : "Clips off";
+		ImGui::BeginDisabled(app.replay.Saving());
+		if(BigButton("##clip", "\xEE\x9C\x94", cl.c_str(), ImVec2(hw, S(36)), false))
+			app.SaveClip();
+		ImGui::EndDisabled();
+	}
+	ImGui::Dummy(ImVec2(0, S(2)));
 	if(BigButton("##full", nullptr, app.IsFullscreen() ? "Exit full screen (F11)" : "Full screen (F11)", ImVec2(bw, S(36)), false))
 		app.ToggleFullscreen();
 	ImGui::Dummy(ImVec2(0, S(2)));
@@ -1662,6 +1699,21 @@ void DrawStreamOverlay(App &app)
 	if(sa > 0.01f)
 		DrawStats(app, sa);
 	DrawControlBar(app);
+	// capture flash: a quick soft white pulse with a brand-coloured edge
+	{
+		double fa = (NowMs() - app.capture_flash) / 1000.0;
+		if(app.capture_flash > 0 && fa < 0.45)
+		{
+			float k = (float)(1.0 - fa / 0.45);
+			k = k * k;
+			ImDrawList *fl = ImGui::GetForegroundDrawList();
+			ImVec2 ds = ImGui::GetIO().DisplaySize;
+			fl->AddRectFilled(ImVec2(0, 0), ds, Col(ImVec4(1, 1, 1, 0.16f * k)));
+			int v0 = fl->VtxBuffer.Size;
+			fl->AddRect(ImVec2(S(2), S(2)), ImVec2(ds.x - S(2), ds.y - S(2)), Col(ImVec4(1, 1, 1, 0.9f * k)), S(4), 0, S(4));
+			ShadeGradient(fl, v0, ImVec2(0, 0), ds, CurrentTheme().accent, CurrentTheme().accent2);
+		}
+	}
 	float m = Anim(ImHashStr("##menufade"), app.menu_open && !app.pin_request ? 1.0f : 0.0f, 16);
 	if(app.pin_request)
 		DrawPin(app);

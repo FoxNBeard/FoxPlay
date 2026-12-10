@@ -51,12 +51,15 @@ void Settings::Load()
 	Get(j, "rumble_strength", rumble_strength);
 	Get(j, "selected_console", selected_console);
 	Get(j, "auto_update", auto_update);
+	Get(j, "replay_seconds", replay_seconds);
 	resolution = resolution == 720 ? 720 : 1080;
 	fps = fps == 30 ? 30 : 60;
 	bitrate_kbps = std::clamp(bitrate_kbps, 2000, 100000);
 	sharpen = std::clamp(sharpen, 0.0f, 1.0f);
 	audio_buffer_ms = std::clamp(audio_buffer_ms, 10, 200);
 	rumble_strength = std::clamp(rumble_strength, 0.0f, 2.0f);
+	if(replay_seconds != 0 && replay_seconds != 15 && replay_seconds != 30 && replay_seconds != 60)
+		replay_seconds = 30;
 }
 
 void Settings::Save() const
@@ -66,7 +69,7 @@ void Settings::Save() const
 		{"present_mode", (int)present}, {"sharpen", sharpen}, {"fullscreen", fullscreen},
 		{"show_stats", show_stats}, {"audio_buffer_ms", audio_buffer_ms},
 		{"dualsense_features", dualsense_features}, {"rumble_strength", rumble_strength},
-		{"selected_console", selected_console}, {"auto_update", auto_update},
+		{"selected_console", selected_console}, {"auto_update", auto_update}, {"replay_seconds", replay_seconds},
 	};
 	std::wstring tmp = SettingsPath() + L".tmp";
 	{

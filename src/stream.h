@@ -31,7 +31,9 @@ class Stream
 {
 public:
 	~Stream();
-	bool Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *audio, HANDLE frame_event, bool hdr, std::string *error);
+	bool Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *audio, HANDLE frame_event, bool hdr, std::string *error,
+		class Replay *replay = nullptr);
+	void RequestKeyframe();  // ask the PS5 for a fresh IDR frame (clip start point)
 	void Stop();             // ask the session to end (non-blocking)
 	void Destroy();          // join + free (main thread, never from a chiaki callback)
 	bool Running() const { return started && !ended.load(); }
@@ -60,6 +62,10 @@ private:
 	static void AudioSettingsCb(uint32_t channels, uint32_t rate, void *user);
 	static void AudioFrameCb(int16_t *buf, size_t frames, void *user);
 	static void HapticsCb(uint8_t *buf, size_t size, void *user);
+	static void AudioHeaderTap(ChiakiAudioHeader *h, void *user);
+	static void AudioFrameTap(uint8_t *buf, size_t size, void *user);
+	ChiakiAudioSink opus_sink{};   // the Opus decoder's own sink; the taps copy packets for clips, then forward
+	class Replay *replay = nullptr;
 
 	ChiakiSession *session = nullptr;
 	ChiakiOpusDecoder opus{};

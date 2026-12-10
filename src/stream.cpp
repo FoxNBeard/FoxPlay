@@ -5,6 +5,7 @@
 #include "applog.h"
 #include "renderer.h"
 #include "settings.h"
+#include "capture.h"
 
 #include <chiaki/streamconnection.h>
 
@@ -15,8 +16,10 @@ namespace fp {
 
 Stream::~Stream() { Destroy(); }
 
-bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *a, HANDLE frame_event, bool want_hdr, std::string *error)
+bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *a, HANDLE frame_event, bool want_hdr, std::string *error,
+	Replay *rp)
 {
+	replay = rp;
 	const Settings &s = GetSettings();
 	audio = a;
 	host = ip;
@@ -68,9 +71,14 @@ bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, 
 	}
 	chiaki_opus_decoder_init(&opus, ChiakiLogger());
 	chiaki_opus_decoder_set_cb(&opus, AudioSettingsCb, AudioFrameCb, this);
-	ChiakiAudioSink sink;
-	chiaki_opus_decoder_get_sink(&opus, &sink);
+	chiaki_opus_decoder_get_sink(&opus, &opus_sink);
+	ChiakiAudioSink sink = {};
+	sink.user = this;
+	sink.header_cb = AudioHeaderTap;
+	sink.frame_cb = AudioFrameTap;
 	chiaki_session_set_audio_sink(session, &sink);
+	if(replay)
+		replay->SetFormat(h265, hdr, width, height);
 	if(s.dualsense_features)
 	{
 		ChiakiAudioSink hs = {};
@@ -208,7 +216,33 @@ bool Stream::VideoCb(uint8_t *buf, size_t size, int32_t lost, bool recovered, vo
 	ChiakiVideoReceiver *vr = self->session ? self->session->stream_connection.video_receiver : nullptr;
 	if(vr && vr->frame_first_packet_us)
 		arrive_ms = (double)(chiaki_time_now_monotonic_us() - vr->frame_first_packet_us) / 1000.0;
+	if(self->replay)
+		self->replay->PushVideo(buf, size);
 	return self->decoder.Push(buf, size, lost, recovered, arrive_ms);
+}
+
+void Stream::AudioHeaderTap(ChiakiAudioHeader *h, void *user)
+{
+	auto *self = (Stream *)user;
+	if(self->replay)
+		self->replay->PushAudioHeader(h->channels, (int)h->rate, (int)h->frame_size);
+	if(self->opus_sink.header_cb)
+		self->opus_sink.header_cb(h, self->opus_sink.user);
+}
+
+void Stream::AudioFrameTap(uint8_t *buf, size_t size, void *user)
+{
+	auto *self = (Stream *)user;
+	if(self->replay)
+		self->replay->PushAudio(buf, size);
+	if(self->opus_sink.frame_cb)
+		self->opus_sink.frame_cb(buf, size, self->opus_sink.user);
+}
+
+void Stream::RequestKeyframe()
+{
+	if(session && connected.load())
+		chiaki_session_request_idr(session);
 }
 
 void Stream::AudioSettingsCb(uint32_t channels, uint32_t rate, void *user)

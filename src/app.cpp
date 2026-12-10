@@ -192,7 +192,19 @@ void App::StartTestVideo(const char *path)
 		SetFullscreen(true);
 	pstats.window_start = NowMs();
 	Decoder *dec = test_decoder.get();
-	test_thread = std::thread([this, data, dec] {
+	replay.Reset(TestEnv("FOXPLAY_TEST_REPLAY") ? atoi(TestEnv("FOXPLAY_TEST_REPLAY")) : GetSettings().replay_seconds);
+	replay.SetFormat(true, strstr(path, "hdr") != nullptr, 1920, 1080);
+	std::shared_ptr<std::vector<uint8_t>> apk;
+	if(const char *ta = TestEnv("FOXPLAY_TEST_AUDIO"))
+	{
+		// test hook: length-prefixed Opus packets (10 ms each) fed to Instant replay alongside the video
+		std::ifstream af(ta, std::ios::binary);
+		apk = std::make_shared<std::vector<uint8_t>>((std::istreambuf_iterator<char>(af)), std::istreambuf_iterator<char>());
+		replay.PushAudioHeader(2, 48000, 480);
+	}
+	test_thread = std::thread([this, data, dec, apk] {
+		size_t apos = 0;
+		double anext = NowMs();
 		const AVCodec *codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
 		AVCodecContext *pc = avcodec_alloc_context3(codec);
 		AVCodecParserContext *parser = av_parser_init(AV_CODEC_ID_HEVC);
@@ -222,6 +234,16 @@ void App::StartTestVideo(const char *path)
 					due.QuadPart = -(LONGLONG)(wait * 10000);
 					SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
 					WaitForSingleObject(timer, 100);
+				}
+				replay.PushVideo(pkt.data(), (size_t)out_size);
+				while(apk && NowMs() >= anext)
+				{
+					if(apos + 2 > apk->size())
+						apos = 0;
+					size_t n = (*apk)[apos] | ((*apk)[apos + 1] << 8);
+					replay.PushAudio(apk->data() + apos + 2, n);
+					apos += 2 + n;
+					anext += 10.0;
 				}
 				dec->Push(pkt.data(), (size_t)out_size, 0, false);
 			}
@@ -374,7 +396,8 @@ void App::Connect(const std::string &ip)
 		DisplayInfo di = renderer.QueryDisplay();
 		Log("Display %s: Windows HDR %s, SDR white %.0f nits, peak %.0f nits", di.name.c_str(), di.hdr ? "on" : "off",
 			di.sdr_white_nits, di.max_nits);
-		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, s.hdr && di.hdr, &err);
+		replay.Reset(s.replay_seconds);
+		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, s.hdr && di.hdr, &err, &replay);
 		if(!ok)
 			stream.reset();
 	}
@@ -541,6 +564,46 @@ void App::EndUnexpected(ChiakiQuitReason r, const std::string &remote)
 	EndStream("", false);   // the home screen explains it (with a Reconnect button) instead of a toast
 }
 
+void App::Screenshot()
+{
+	if(screen != Screen::Streaming || !current)
+		return;
+	std::vector<uint8_t> px;
+	int w = 0, h = 0;
+	if(!renderer.CaptureFrame(current, &px, &w, &h))
+	{
+		Toast("Couldn't take a screenshot.", true);
+		return;
+	}
+	capture_flash = NowMs();
+	SaveScreenshotAsync(std::move(px), w, h, [this](bool ok, std::wstring) {
+		PostToast(ok ? "Screenshot saved to Pictures \xE2\x80\xBA FoxPlay" : "Couldn't save the screenshot.", !ok);
+	});
+}
+
+void App::SaveClip()
+{
+	if(screen != Screen::Streaming)
+		return;
+	if(!replay.Enabled())
+	{
+		Toast("Turn on Instant replay in Settings to save clips.", false);
+		return;
+	}
+	if(replay.Saving())
+		return;
+	if(replay.BufferedSeconds() < 1.0 || !replay.SaveClip([this](bool ok, std::wstring, double len) {
+		char b[96];
+		snprintf(b, sizeof(b), "Clip saved (%.0f s) to Videos \xE2\x80\xBA FoxPlay", len);
+		PostToast(ok ? b : "Couldn't save the clip.", !ok);
+	}))
+	{
+		Toast("Nothing to save yet. Instant replay starts recording when the picture appears.", false);
+		return;
+	}
+	capture_flash = NowMs();
+}
+
 void App::UpdateNow()
 {
 	if(stream)
@@ -596,6 +659,7 @@ void App::EndStream(const std::string &message, bool error)
 			Log("Controller: no input during this run");
 	}
 	LogLatencyReport();
+	replay.Reset(0);   // free the clip memory
 	{
 		if(stream)
 		{
@@ -907,6 +971,10 @@ void App::HandleKey(const SDL_KeyboardEvent &k)
 		SetMenu(!menu_open);
 	else if(k.key == SDLK_ESCAPE && menu_open)
 		SetMenu(false);
+	else if(k.key == SDLK_F12)
+		Screenshot();
+	else if(k.key == SDLK_F10)
+		SaveClip();
 	else if(k.key == SDLK_F1)
 	{
 		GetSettings().show_stats = !GetSettings().show_stats;
@@ -1139,6 +1207,32 @@ int App::Run()
 		UpdateFlow();
 		if(!test_instance || TestEnv("FOXPLAY_TEST_UPDATE_URL"))
 			updater.Tick();
+		{
+			std::vector<std::pair<std::string, bool>> pt;
+			{
+				std::lock_guard<std::mutex> l(post_mutex);
+				pt.swap(posted_toasts);
+			}
+			for(auto &p : pt)
+				Toast(p.first, p.second);
+		}
+		if(stream && stream->Connected() && replay.WantsKeyframe(NowMs()))
+		{
+			Log("Replay: asking the PS5 for a new start point");
+			stream->RequestKeyframe();
+		}
+		if(const char *ca = TestEnv("FOXPLAY_TEST_CAPTURE_AT"))
+		{
+			// test hook: screenshot + clip once, N seconds after start
+			static double t0 = NowMs();
+			static bool done = false;
+			if(!done && NowMs() - t0 > atof(ca) * 1000)
+			{
+				done = true;
+				Screenshot();
+				SaveClip();
+			}
+		}
 		if(TestEnv("FOXPLAY_TEST_UPDATE_AUTO") && updater.GetState() == Updater::State::Available && !update_install)
 			UpdateNow();   // test hook: press Update by itself
 		if(update_install)

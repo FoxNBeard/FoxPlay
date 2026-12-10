@@ -376,6 +376,11 @@ static void ColorRows(const AVFrame *f, bool ten_bit, float r[4], float g[4], fl
 
 bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 {
+	return DrawVideoTo(frame, sharpen, rtv, width, height, false);
+}
+
+bool Renderer::DrawVideoTo(AVFrame *frame, float sharpen, ID3D11RenderTargetView *target, int tw, int th, bool sdr_capture)
+{
 	if(!frame || frame->format != AV_PIX_FMT_D3D11)
 		return false;
 	auto *tex = (ID3D11Texture2D *)frame->data[0];
@@ -405,9 +410,9 @@ bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 
 	// aspect-correct fit; exact 1:1 when the window matches the stream (1080p on a 1080p screen)
 	double fw = frame->width, fh = frame->height;
-	double scale = std::min(width / fw, height / fh);
+	double scale = std::min(tw / fw, th / fh);
 	double dw = std::round(fw * scale), dh = std::round(fh * scale);
-	double ox = std::floor((width - dw) / 2), oy = std::floor((height - dh) / 2);
+	double ox = std::floor((tw - dw) / 2), oy = std::floor((th - dh) / 2);
 
 	VideoCB c = {};
 	c.tex_size[0] = (float)td.Width; c.tex_size[1] = (float)td.Height;
@@ -420,9 +425,10 @@ bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 	bool pq = frame->color_trc == AVCOL_TRC_SMPTE2084
 		|| (ten && frame->color_trc == AVCOL_TRC_UNSPECIFIED
 			&& (frame->color_primaries == AVCOL_PRI_BT2020 || frame->colorspace == AVCOL_SPC_BT2020_NCL));
-	last_frame_pq = pq;
+	if(!sdr_capture)
+		last_frame_pq = pq;
 	int tag = (int)frame->color_trc * 10000 + (int)frame->color_primaries * 100 + (int)frame->colorspace + (ten ? 1000000 : 0);
-	if(tag != last_tags)
+	if(tag != last_tags && !sdr_capture)
 	{
 		last_tags = tag;
 		Log("Video: %s, transfer %s, primaries %s, matrix %s, %s range -> %s", ten ? "10-bit" : "8-bit",
@@ -430,7 +436,7 @@ bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 			av_color_space_name(frame->colorspace), frame->color_range == AVCOL_RANGE_JPEG ? "full" : "limited",
 			pq ? (hdr_out ? "HDR10 passthrough" : "tone-mapped to SDR") : (hdr_out ? "SDR inside HDR output" : "SDR"));
 	}
-	c.mode = pq ? (hdr_out ? 1.0f : 3.0f) : (hdr_out ? 2.0f : 0.0f);
+	c.mode = pq ? (hdr_out && !sdr_capture ? 1.0f : 3.0f) : (hdr_out && !sdr_capture ? 2.0f : 0.0f);
 	c.white = sdr_white;
 	D3D11_MAPPED_SUBRESOURCE m;
 	if(SUCCEEDED(context->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
@@ -439,8 +445,8 @@ bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 		context->Unmap(cb, 0);
 	}
 
-	context->OMSetRenderTargets(1, &rtv, nullptr);
-	D3D11_VIEWPORT vp = { 0, 0, (float)width, (float)height, 0, 1 };
+	context->OMSetRenderTargets(1, &target, nullptr);
+	D3D11_VIEWPORT vp = { 0, 0, (float)tw, (float)th, 0, 1 };
 	context->RSSetViewports(1, &vp);
 	context->IASetInputLayout(nullptr);
 	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -457,6 +463,60 @@ bool Renderer::DrawVideo(AVFrame *frame, float sharpen)
 	srv[0]->Release();
 	srv[1]->Release();
 	return true;
+}
+
+// Screenshot: the frame at its own resolution, no UI, as 8-bit BGRA (HDR frames tone-mapped like on an SDR screen)
+bool Renderer::CaptureFrame(AVFrame *frame, std::vector<uint8_t> *bgra, int *w, int *h)
+{
+	if(!frame)
+		return false;
+	std::lock_guard<std::recursive_mutex> gl(lock);
+	int fw = frame->width, fh = frame->height;
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = fw;
+	td.Height = fh;
+	td.MipLevels = td.ArraySize = 1;
+	td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	td.SampleDesc.Count = 1;
+	td.Usage = D3D11_USAGE_DEFAULT;
+	td.BindFlags = D3D11_BIND_RENDER_TARGET;
+	ID3D11Texture2D *tex = nullptr, *staging = nullptr;
+	ID3D11RenderTargetView *trt = nullptr;
+	bool ok = SUCCEEDED(device->CreateTexture2D(&td, nullptr, &tex)) && SUCCEEDED(device->CreateRenderTargetView(tex, nullptr, &trt));
+	if(ok)
+	{
+		float black[4] = { 0, 0, 0, 1 };
+		context->ClearRenderTargetView(trt, black);
+		ok = DrawVideoTo(frame, 0.0f, trt, fw, fh, true);
+	}
+	if(ok)
+	{
+		td.Usage = D3D11_USAGE_STAGING;
+		td.BindFlags = 0;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		ok = SUCCEEDED(device->CreateTexture2D(&td, nullptr, &staging));
+	}
+	if(ok)
+	{
+		context->CopyResource(staging, tex);
+		D3D11_MAPPED_SUBRESOURCE m;
+		ok = SUCCEEDED(context->Map(staging, 0, D3D11_MAP_READ, 0, &m));
+		if(ok)
+		{
+			bgra->resize((size_t)fw * fh * 4);
+			for(int y = 0; y < fh; y++)
+				memcpy(bgra->data() + (size_t)y * fw * 4, (uint8_t *)m.pData + (size_t)y * m.RowPitch, (size_t)fw * 4);
+			context->Unmap(staging, 0);
+			*w = fw;
+			*h = fh;
+		}
+	}
+	// the next DrawVideo/UI pass rebinds the backbuffer itself
+	context->OMSetRenderTargets(1, &rtv, nullptr);
+	if(staging) staging->Release();
+	if(trt) trt->Release();
+	if(tex) tex->Release();
+	return ok;
 }
 
 // ---------------------------------------------------------------- HDR

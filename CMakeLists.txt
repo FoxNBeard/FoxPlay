@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FoxPlay VERSION 0.7.2 LANGUAGES C CXX)
+project(FoxPlay VERSION 0.8.0 LANGUAGES C CXX)
 # privacy: source paths (e.g. from __FILE__ in log/assert macros) become relative, so no build-PC folders ship
 add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=" "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
 
@@ -26,7 +26,7 @@ if(EXISTS ${FFMPEG_SLIM}/lib/pkgconfig/libavcodec.pc)
 	set(ENV{PKG_CONFIG_PATH} "${FFMPEG_SLIM}/lib/pkgconfig")
 	message(STATUS "FoxPlay: using slim FFmpeg from ${FFMPEG_SLIM}")
 endif()
-pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil)
+pkg_check_modules(FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavformat libavutil)
 find_package(SDL3 REQUIRED CONFIG)
 
 # ---- Dear ImGui (UI drawn into the same D3D11 swapchain as the video) ----
@@ -43,6 +43,7 @@ add_executable(FoxPlay WIN32
 	src/main.cpp
 	src/app.cpp
 	src/updater.cpp
+	src/capture.cpp
 	src/applog.cpp
 	src/settings.cpp
 	src/consoles.cpp

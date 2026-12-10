@@ -9,9 +9,10 @@ cd "$SRC"
 ./configure --prefix="$OUT" --target-os=mingw32 --arch=x86_64 \
 	--enable-shared --disable-static --disable-programs --disable-doc --disable-debug \
 	--disable-autodetect --disable-everything --disable-network \
-	--disable-avformat --disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
+	--disable-avdevice --disable-avfilter --disable-swscale --disable-swresample \
 	--enable-w32threads --enable-d3d11va \
 	--enable-decoder=h264,hevc --enable-parser=h264,hevc \
+	--enable-avformat --enable-muxer=mp4 --enable-protocol=file \
 	--enable-hwaccel=h264_d3d11va,h264_d3d11va2,hevc_d3d11va,hevc_d3d11va2 \
 	--extra-ldflags="-static-libgcc"
 # privacy: the configure line is embedded in the DLLs; don't ship this PC's folder layout

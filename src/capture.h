@@ -61,6 +61,7 @@ private:
 	int a_channels = 2, a_rate = 48000, a_frame = 480;
 	double last_key_ms = -1, last_request_ms = -1, key_gap_logged_ms = -1;
 	int keys_seen = 0;
+	std::vector<uint8_t> params;   // latest parameter sets (Annex-B), see ParamSets()
 	std::atomic<bool> saving{false};
 	std::thread worker;
 };

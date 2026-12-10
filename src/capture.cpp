@@ -136,6 +136,39 @@ static bool IsKeyframe(const uint8_t *b, size_t n, bool h265)
 	return false;
 }
 
+// Collects the stream's parameter sets (H.265 VPS/SPS/PPS, H.264 SPS/PPS) from an access unit as Annex-B.
+// The PS5 sends them with the very first picture only; later start points (requested IDR frames) come without,
+// so a clip needs them added back or no player can decode it.
+static std::vector<uint8_t> ParamSets(const uint8_t *b, size_t n, bool h265)
+{
+	std::vector<uint8_t> out;
+	std::vector<size_t> starts;   // payload starts
+	std::vector<size_t> heads;    // start-code starts
+	for(size_t i = 0; i + 3 <= n; i++)
+		if(!b[i] && !b[i + 1] && (b[i + 2] == 1 || (i + 3 < n && !b[i + 2] && b[i + 3] == 1)))
+		{
+			size_t p = i + (b[i + 2] == 1 ? 3 : 4);
+			heads.push_back(i);
+			starts.push_back(p);
+			i = p - 1;
+		}
+	for(size_t k = 0; k < starts.size(); k++)
+	{
+		size_t p = starts[k];
+		if(p >= n)
+			break;
+		int t = h265 ? (b[p] >> 1) & 0x3f : b[p] & 0x1f;
+		bool ps = h265 ? (t >= 32 && t <= 34) : (t == 7 || t == 8);
+		if(!ps)
+			continue;
+		size_t end = k + 1 < heads.size() ? heads[k + 1] : n;
+		static const uint8_t sc[4] = { 0, 0, 0, 1 };
+		out.insert(out.end(), sc, sc + 4);
+		out.insert(out.end(), b + p, b + end);
+	}
+	return out;
+}
+
 Replay::~Replay()
 {
 	if(worker.joinable())
@@ -156,6 +189,7 @@ void Replay::Reset(int secs)
 	std::lock_guard<std::mutex> l(mutex);
 	video.clear();
 	audio.clear();
+	params.clear();
 	seconds = secs;
 	last_key_ms = last_request_ms = key_gap_logged_ms = -1;
 	keys_seen = 0;
@@ -186,7 +220,10 @@ void Replay::PushVideo(const uint8_t *buf, size_t size)
 	double now = NowMs();
 	bool key = IsKeyframe(buf, size, h265);
 	auto data = std::make_shared<std::vector<uint8_t>>(buf, buf + size);
+	std::vector<uint8_t> ps = key ? ParamSets(buf, size, h265) : std::vector<uint8_t>();
 	std::lock_guard<std::mutex> l(mutex);
+	if(!ps.empty())
+		params = std::move(ps);
 	if(key)
 	{
 		if(last_key_ms >= 0 && keys_seen < 6)
@@ -244,6 +281,7 @@ bool Replay::SaveClip(std::function<void(bool, std::wstring, double)> done)
 	if(seconds <= 0 || saving.load())
 		return false;
 	std::deque<Packet> v, a;
+	std::vector<uint8_t> ps;
 	bool is265, ishdr;
 	int w, h, ach, arate, aframe;
 	{
@@ -257,6 +295,7 @@ bool Replay::SaveClip(std::function<void(bool, std::wstring, double)> done)
 				start = i;
 		v.assign(video.begin() + (long)start, video.end());
 		a = audio;
+		ps = params;
 		is265 = h265;
 		ishdr = hdr;
 		w = width;
@@ -270,7 +309,12 @@ bool Replay::SaveClip(std::function<void(bool, std::wstring, double)> done)
 	if(worker.joinable())
 		worker.join();
 	saving = true;
-	worker = std::thread([this, v = std::move(v), a = std::move(a), is265, ishdr, w, h, ach, arate, aframe, done]() {
+	if(ps.empty())
+	{
+		Log("Clip: no parameter sets seen yet");
+		return false;
+	}
+	worker = std::thread([this, v = std::move(v), a = std::move(a), ps = std::move(ps), is265, ishdr, w, h, ach, arate, aframe, done]() {
 		std::wstring path = Unique(ClipDir(), L".mp4");
 		std::string u8 = Utf8(path);
 		double t0 = v.front().ms;
@@ -289,6 +333,10 @@ bool Replay::SaveClip(std::function<void(bool, std::wstring, double)> done)
 				p->codec_tag = MKTAG('h', 'v', 'c', '1');   // the tag Windows and Apple players expect
 			p->width = w;
 			p->height = h;
+			// parameter sets as Annex-B extradata: the MP4 writer turns them into the hvcC/avcC box players need
+			p->extradata = (uint8_t *)av_mallocz(ps.size() + AV_INPUT_BUFFER_PADDING_SIZE);
+			memcpy(p->extradata, ps.data(), ps.size());
+			p->extradata_size = (int)ps.size();
 			p->color_range = AVCOL_RANGE_MPEG;
 			if(ishdr)
 			{
@@ -341,8 +389,13 @@ bool Replay::SaveClip(std::function<void(bool, std::wstring, double)> done)
 				double at = ai < a.size() ? apts * 1000.0 / arate : 1e18;
 				bool is_video = vt <= at;
 				const Packet &src = is_video ? v[vi] : a[ai];
-				av_new_packet(pk, (int)src.data->size());
-				memcpy(pk->data, src.data->data(), src.data->size());
+				// the first picture also carries the parameter sets in-band (some players only look there)
+				bool lead = is_video && vi == 0 && ParamSets(src.data->data(), src.data->size(), is265).empty();
+				size_t extra = lead ? ps.size() : 0;
+				av_new_packet(pk, (int)(src.data->size() + extra));
+				if(extra)
+					memcpy(pk->data, ps.data(), extra);
+				memcpy(pk->data + extra, src.data->data(), src.data->size());
 				if(is_video)
 				{
 					int64_t t = std::max(last_v + 1, (int64_t)std::llround(vt));

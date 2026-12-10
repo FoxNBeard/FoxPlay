@@ -235,7 +235,34 @@ void App::StartTestVideo(const char *path)
 					SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
 					WaitForSingleObject(timer, 100);
 				}
-				replay.PushVideo(pkt.data(), (size_t)out_size);
+				if(TestEnv("FOXPLAY_TEST_STRIP_PARAMS"))
+				{
+					// test hook: behave like the PS5 (parameter sets with the first picture only)
+					static bool first = true;
+					std::vector<uint8_t> o;
+					const uint8_t *b = pkt.data();
+					size_t n = (size_t)out_size, i = 0;
+					std::vector<size_t> st;
+					for(size_t j = 0; j + 3 <= n; j++)
+						if(!b[j] && !b[j + 1] && b[j + 2] == 1)
+						{
+							st.push_back(j >= 1 && !b[j - 1] ? j - 1 : j);
+							j += 2;
+						}
+					for(size_t k = 0; k < st.size(); k++)
+					{
+						size_t a0 = st[k], e = k + 1 < st.size() ? st[k + 1] : n;
+						size_t hp = a0 + (b[a0 + 2] == 1 ? 3 : 4);
+						int t = (b[hp] >> 1) & 0x3f;
+						if(first || t < 32 || t > 34)
+							o.insert(o.end(), b + a0, b + e);
+					}
+					(void)i;
+					first = false;
+					replay.PushVideo(o.data(), o.size());
+				}
+				else
+					replay.PushVideo(pkt.data(), (size_t)out_size);
 				while(apk && NowMs() >= anext)
 				{
 					if(apos + 2 > apk->size())

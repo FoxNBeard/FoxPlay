@@ -57,6 +57,13 @@ bool App::Init()
 	test_instance = TestEnv("FOXPLAY_TEST_VIDEO") || TestEnv("FOXPLAY_SCREEN");
 	if(!test_instance)
 		updater.CleanOldDownloads();
+	if(const char *te = TestEnv("FOXPLAY_TEST_ENDED"))
+	{
+		// test hook: pretend a session just ended unexpectedly (1 = PS5 closed it, 2 = connection lost, ...)
+		last_end.kind = (EndKind)atoi(te);
+		last_end.played_s = 4860;
+		last_end.at = NowMs();
+	}
 	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (test_instance ? 0 : SDL_INIT_GAMEPAD)))
 	{
 		Log("SDL_Init failed: %s", SDL_GetError());
@@ -284,7 +291,8 @@ bool App::SelectedHost(FoundHost *out)
 	Console *c = SelectedConsole();
 	if(c && TestEnv("FOXPLAY_TEST_CONSOLE"))
 	{
-		out->mac = c->mac; out->ip = "192.0.2.10"; out->name = "PS5"; out->state = HostState::Ready;
+		out->mac = c->mac; out->ip = "192.0.2.10"; out->name = "PS5";
+		out->state = !strcmp(TestEnv("FOXPLAY_TEST_CONSOLE"), "rest") ? HostState::Standby : HostState::Ready;
 		return true;
 	}
 	return c && discovery.Find(c->mac, out);
@@ -305,6 +313,7 @@ void App::Play()
 {
 	if(screen != Screen::Home || test_instance)
 		return;
+	last_end = EndInfo();
 	Console *c = SelectedConsole();
 	if(!c)
 	{
@@ -422,6 +431,7 @@ void App::FinishDisconnect()
 	std::string name;
 	if(Console *c = SelectedConsole())
 		name = c->nickname;
+	last_end = EndInfo();
 	if(rest)
 		stream->GoToBed();
 	stream->Stop();
@@ -488,6 +498,47 @@ void App::LogLatencyReport()
 		p50, p95, p99, L.ss_net / n, L.ss_arrive / n, L.ss_decode / n, L.ss_wait / n,
 		L.ss_nd ? (std::to_string(L.ss_display / (double)L.ss_nd).substr(0, 4) + " ms").c_str() : "unknown (composed)");
 	lstats = LatencyStats();
+}
+
+void App::EndUnexpected(ChiakiQuitReason r, const std::string &remote)
+{
+	EndInfo e;
+	e.at = NowMs();
+	e.played_s = first_frame_ms > 0 ? (e.at - first_frame_ms) / 1000.0 : 0;
+	e.detail = remote;
+	switch(r)
+	{
+		case CHIAKI_QUIT_REASON_STOPPED:
+		case CHIAKI_QUIT_REASON_NONE:
+			EndStream("", false);   // we asked for it
+			return;
+		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_SHUTDOWN:
+		case CHIAKI_QUIT_REASON_STREAM_CONNECTION_REMOTE_DISCONNECTED:
+			e.kind = EndKind::PS5Closed;
+			break;
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_IN_USE:
+			e.kind = EndKind::InUse;
+			break;
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_CRASH:
+			e.kind = EndKind::PS5Problem;
+			break;
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_RP_VERSION_MISMATCH:
+			e.kind = EndKind::NeedsUpdate;
+			break;
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_UNKNOWN:
+		case CHIAKI_QUIT_REASON_SESSION_REQUEST_CONNECTION_REFUSED:
+		case CHIAKI_QUIT_REASON_CTRL_CONNECT_FAILED:
+		case CHIAKI_QUIT_REASON_CTRL_CONNECTION_REFUSED:
+			e.kind = stream && stream->Connected() ? EndKind::ConnectionLost : EndKind::NoAnswer;
+			break;
+		default:
+			e.kind = stream && stream->Connected() ? EndKind::ConnectionLost : EndKind::NoAnswer;
+			break;
+	}
+	static const char *names[] = { "none", "ps5-closed", "connection-lost", "no-answer", "in-use", "ps5-problem", "needs-update" };
+	Log("Session ended unexpectedly: %s after %.0f s of play (%s)", names[(int)e.kind], e.played_s, remote.empty() ? "-" : remote.c_str());
+	last_end = e;
+	EndStream("", false);   // the home screen explains it (with a Reconnect button) instead of a toast
 }
 
 void App::UpdateNow()
@@ -685,7 +736,7 @@ void App::HandleStreamEvents()
 					retry_at = NowMs() + 3000;
 					return;
 				}
-				EndStream(ev.error ? "Stream ended: " + ev.text : "", ev.error);
+				EndUnexpected(r, ev.remote);
 				return;
 			}
 			case CHIAKI_EVENT_RUMBLE:

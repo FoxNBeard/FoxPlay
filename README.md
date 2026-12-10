@@ -23,6 +23,7 @@
 - **The cleanest picture.** 1080p shown pixel for pixel, correct colours, 10-bit output, H.265 by default, optional sharpening.
 - **HDR10.** When Windows HDR is on, HDR games stream in HDR and reach your screen untouched. Menus stay at a comfortable brightness.
 - **One button to play.** FoxPlay finds your PS5 on your network, wakes it from rest mode and connects. Press **Play** or ✕ on your controller.
+- **Knows why a session ended.** If the PS5 goes into rest mode, the connection drops or Remote Play is busy, FoxPlay says so in plain words and offers **Reconnect**.
 - **Sign in with PlayStation.** Pair your PS5 by signing in. No 8-digit codes or Account IDs to look up (the code method is still there as a backup).
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.
 - **Controller status.** Battery level, USB/Bluetooth, and a light that flashes on every button press, on the home screen and while playing.

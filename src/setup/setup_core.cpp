@@ -513,11 +513,14 @@ void ScheduleSelfDelete()
 	std::wstring self = SelfPath();
 	wchar_t tmp[MAX_PATH];
 	GetTempPathW(MAX_PATH, tmp);
-	if(_wcsnicmp(self.c_str(), tmp, wcslen(tmp)) != 0)
-		return;   // only the temp copy deletes itself
+	std::wstring updates = GetPaths().local + L"\\updates\\";
+	bool from_update = _wcsnicmp(self.c_str(), updates.c_str(), updates.size()) == 0;
+	if(_wcsnicmp(self.c_str(), tmp, wcslen(tmp)) != 0 && !from_update)
+		return;   // only the temp copy, or an installer FoxPlay downloaded, deletes itself
 	wchar_t sys[MAX_PATH];
 	GetSystemDirectoryW(sys, MAX_PATH);
-	std::wstring cmd = L"\"" + std::wstring(sys) + L"\\cmd.exe\" /c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + self + L"\"";
+	std::wstring cmd = L"\"" + std::wstring(sys) + L"\\cmd.exe\" /c ping 127.0.0.1 -n 3 >nul & del /f /q \"" + self + L"\"" +
+		(from_update ? L" & rmdir \"" + updates.substr(0, updates.size() - 1) + L"\"" : L"");
 	STARTUPINFOW si = { sizeof(si) };
 	PROCESS_INFORMATION pi = {};
 	if(CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, tmp, &si, &pi))

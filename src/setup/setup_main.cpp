@@ -742,7 +742,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 	FreeUiImages();
 	if(ui.launch_after)
 		setup::LaunchApp();
-	if(uninstall)
+	if(uninstall || update_mode)
 		setup::ScheduleSelfDelete();
 	if(single)
 		CloseHandle(single);

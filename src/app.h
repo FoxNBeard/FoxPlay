@@ -114,6 +114,17 @@ public:
 	Discovery discovery;
 	Gamepads gamepads;
 	Updater updater;
+	// why the last session ended, when it wasn't the user's choice (home shows it + a Reconnect button)
+	enum class EndKind { None, PS5Closed, ConnectionLost, NoAnswer, InUse, PS5Problem, NeedsUpdate };
+	struct EndInfo
+	{
+		EndKind kind = EndKind::None;
+		std::string detail;        // extra words from the PS5, if any
+		double played_s = 0;       // how long the session ran (0 = never got a picture)
+		double at = 0;
+	};
+	EndInfo last_end;
+	void EndUnexpected(ChiakiQuitReason r, const std::string &remote);
 	bool update_install = false;        // user pressed Update: install as soon as the download is ready
 	void UpdateNow();
 	void WatchControllers();            // toasts: controller lost / back, battery low (while streaming)

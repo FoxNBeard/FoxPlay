@@ -184,7 +184,10 @@ void Stream::EventCb(ChiakiEvent *e, void *user)
 			Log("Session ended: %s (%s)", chiaki_quit_reason_string(e->quit.reason), e->quit.reason_str ? e->quit.reason_str : "-");
 			se.text = chiaki_quit_reason_string(e->quit.reason);
 			if(e->quit.reason_str && *e->quit.reason_str)
+			{
 				se.text += std::string(" (") + e->quit.reason_str + ")";
+				se.remote = e->quit.reason_str;
+			}
 			self->ended = true;
 			break;
 		case CHIAKI_EVENT_LOGIN_PIN_REQUEST:

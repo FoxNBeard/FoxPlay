@@ -23,6 +23,7 @@ struct StreamEvent
 	ChiakiEventType type;
 	ChiakiEvent ev;          // copy (pointers inside are not valid)
 	std::string text;        // quit reason
+	std::string remote;      // the PS5's own words, e.g. "Server shutting down" (may be empty)
 	bool error = false;
 };
 

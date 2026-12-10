@@ -623,11 +623,99 @@ static void DrawHome(App &app)
 	}
 	else if(!searching)
 		detail = "Turn the PS5 on or put it in rest mode";
-	if(!detail.empty())
+
+	// why the last session ended (when it wasn't your choice), with Reconnect as the main button
+	bool ended = app.last_end.kind != App::EndKind::None && !busy;
+	float end_k = Anim(ImGui::GetID("##endcard"), ended ? 1.0f : 0.0f, 9);
+	float card_h = 0;
+	if(end_k > 0.01f && app.last_end.kind != App::EndKind::None)
+	{
+		const App::EndInfo &e = app.last_end;
+		auto Dur = [](double s) {
+			char b[32];
+			if(s >= 3600) snprintf(b, sizeof(b), "%d h %d min", (int)(s / 3600), (int)std::fmod(s / 60, 60));
+			else if(s >= 60) snprintf(b, sizeof(b), "%d min", (int)(s / 60));
+			else snprintf(b, sizeof(b), "%d s", (int)s);
+			return std::string(b);
+		};
+		std::string after = e.played_s > 0 ? " after " + Dur(e.played_s) : "";
+		std::string title, body;
+		const char *icon = ICON_WARN;
+		switch(e.kind)
+		{
+		case App::EndKind::PS5Closed:
+			if(found && h.state == HostState::Standby)
+			{
+				title = "Your PS5 went into rest mode";
+				body = "It ended the session" + after + ". If this keeps happening, check Power Saving in the PS5's System settings.";
+				icon = "\xEE\x9C\x88";   // moon
+			}
+			else
+			{
+				title = "Your PS5 ended the session";
+				body = "That happened" + after + ". The PS5 does this when it restarts, updates, or is used from another device.";
+			}
+			break;
+		case App::EndKind::ConnectionLost:
+			title = "Connection lost";
+			body = "The network dropped" + after + ". A wired connection on the PC and the PS5 is the most stable.";
+			break;
+		case App::EndKind::NoAnswer:
+			title = "Your PS5 didn't answer";
+			body = "Make sure Remote Play is on: PS5 Settings \xE2\x80\xBA System \xE2\x80\xBA Remote Play.";
+			break;
+		case App::EndKind::InUse:
+			title = "Remote Play is in use";
+			body = "Another device is streaming from this PS5. Stop it there, then reconnect.";
+			break;
+		case App::EndKind::PS5Problem:
+			title = "Remote Play stopped on the PS5";
+			body = "Restart the PS5, then reconnect.";
+			break;
+		case App::EndKind::NeedsUpdate:
+			title = "Your PS5 needs a system update";
+			body = "Update it in PS5 Settings \xE2\x80\xBA System \xE2\x80\xBA System Software, then reconnect.";
+			break;
+		default: break;
+		}
+		float cw = S(500), pad = S(18), icon_w = S(40);
+		float tx = pad + icon_w + S(14), wrap = cw - tx - pad - S(18);
+		ImVec2 bsz = app.fonts.ui->CalcTextSizeA(S(13.5f), FLT_MAX, wrap, body.c_str());
+		card_h = std::floor(pad * 2 + S(22) + bsz.y) * end_k;
+		float cy0 = pb.y + S(18) - S(8) * (1 - end_k);
+		ImVec2 a(std::floor(cx - cw / 2), cy0), b(a.x + cw, cy0 + std::floor(pad * 2 + S(22) + bsz.y));
+		ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * end_k);
+		float al = end_k;
+		ImVec4 wc = e.kind == App::EndKind::PS5Closed && found && h.state == HostState::Standby ? t.accent : t.warn;
+		SoftShadow(dl, a, b, S(16), ImVec4(0, 0, 0, 0.35f * al), S(18), S(6));
+		dl->AddRectFilled(a, b, Col(ImVec4(1, 1, 1, t.dark ? 0.055f : 0.6f), al), S(16));
+		dl->AddRect(a, b, Col(wc, 0.40f * al), S(16), 0, S(1));
+		ImVec2 ic(a.x + pad + icon_w / 2, a.y + pad + icon_w / 2);
+		RadialGlow(dl, ic, icon_w, ImVec4(wc.x, wc.y, wc.z, 0.25f * al));
+		dl->AddCircleFilled(ic, icon_w / 2, Col(wc, 0.16f * al), 48);
+		ImVec2 is = TextSize(app.fonts.ui, 18, icon);
+		dl->AddText(app.fonts.ui, S(18), Snap(ImVec2(ic.x - is.x / 2, ic.y - is.y / 2 - S(1))), Col(wc, al), icon);
+		dl->AddText(app.fonts.strong, S(16), Snap(ImVec2(a.x + tx, a.y + pad - S(1))), Col(t.text, al), title.c_str());
+		dl->AddText(app.fonts.ui, S(13.5f), Snap(ImVec2(a.x + tx, a.y + pad + S(23))), Col(t.text_dim, al), body.c_str(), nullptr, wrap);
+		// dismiss
+		ImGui::SetCursorScreenPos(ImVec2(b.x - S(34), a.y + S(8)));
+		ImGui::PushID("##enddismiss");
+		ImVec2 xp = ImGui::GetCursorScreenPos();
+		if(ImGui::InvisibleButton("x", ImVec2(S(26), S(26))))
+			app.last_end = App::EndInfo();
+		bool xh = ImGui::IsItemHovered();
+		ImGui::PopID();
+		if(xh)
+			dl->AddCircleFilled(ImVec2(xp.x + S(13), xp.y + S(13)), S(13), Col(ImVec4(1, 1, 1, 0.08f), al));
+		ImVec2 xs = TextSize(app.fonts.ui, 10, ICON_CLOSE);
+		dl->AddText(app.fonts.ui, S(10), Snap(ImVec2(xp.x + S(13) - xs.x / 2, xp.y + S(13) - xs.y / 2)), Col(t.text_dim, (xh ? 1.0f : 0.7f) * al), ICON_CLOSE);
+		ImGui::PopStyleVar();
+	}
+	if(card_h <= 0 && !detail.empty())
 		CenteredText(dl, app.fonts.ui, 13, cx, pb.y + S(12), Col(t.text_dim), detail.c_str());
 
 	// Play / Cancel
-	float by = pb.y + S(52);
+	float by = pb.y + S(52) + (card_h > 0 ? card_h - S(4) : 0);
 	float bz = Anim(ImGui::GetID("##busy"), busy ? 1.0f : 0.0f, 12);
 	if(bz < 0.99f)
 	{
@@ -635,7 +723,8 @@ static void DrawHome(App &app)
 		ImGui::BeginDisabled(busy);
 		ImGui::SetCursorScreenPos(ImVec2(cx - S(190), by + bz * S(10)));
 		float breathe = ready ? 0.12f * (0.5f + 0.5f * std::sin(time * 2.2f)) : 0.0f;
-		if(BigButton("##play", ICON_PLAY, "Play", ImVec2(S(380), S(78)), true, breathe))
+		bool reconnect = app.last_end.kind != App::EndKind::None;
+		if(BigButton("##play", reconnect ? "\xEE\x9C\xAC" : ICON_PLAY, reconnect ? "Reconnect" : "Play", ImVec2(S(380), S(78)), true, breathe))
 			app.Play();
 		ImGui::EndDisabled();
 		const char *hint = !app.gamepads.GetStatus().empty() ? "or press Cross on your controller" : "Connect a controller to play";

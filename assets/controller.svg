@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 440">
+  <defs>
+    <linearGradient id="shell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#f1f3f8"/>
+      <stop offset="1" stop-color="#c9cfdc"/>
+    </linearGradient>
+    <linearGradient id="shellEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="1" stop-color="#8c93a8" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b2e3c"/>
+      <stop offset="1" stop-color="#0e0f16"/>
+    </linearGradient>
+    <linearGradient id="pad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fbfcfe"/>
+      <stop offset="1" stop-color="#e3e7ef"/>
+    </linearGradient>
+    <radialGradient id="stick" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#3b3f50"/>
+      <stop offset="1" stop-color="#0b0c12"/>
+    </radialGradient>
+    <radialGradient id="stickTop" cx="0.42" cy="0.38" r="0.65">
+      <stop offset="0" stop-color="#2c2f3d"/>
+      <stop offset="1" stop-color="#15161e"/>
+    </radialGradient>
+    <linearGradient id="light" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7cc4ff"/>
+      <stop offset="1" stop-color="#2f6bff"/>
+    </linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <filter id="drop" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="16" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+  </defs>
+
+  <g filter="url(#drop)">
+    <!-- shell -->
+    <path id="body" fill="url(#shell)" d="
+      M 186 64
+      C 140 64 112 84 98 122
+      C 74 186 46 270 46 330
+      C 46 388 82 420 120 416
+      C 152 412 170 388 190 356
+      C 206 332 222 318 252 318
+      L 388 318
+      C 418 318 434 332 450 356
+      C 470 388 488 412 520 416
+      C 558 420 594 388 594 330
+      C 594 270 566 186 542 122
+      C 528 84 500 64 454 64
+      Z"/>
+    <path fill="url(#shellEdge)" d="
+      M 46 330 C 46 388 82 420 120 416 C 152 412 170 388 190 356 C 206 332 222 318 252 318 L 388 318
+      C 418 318 434 332 450 356 C 470 388 488 412 520 416 C 558 420 594 388 594 330
+      C 594 350 560 404 520 400 C 488 396 470 370 452 344 C 436 320 418 306 388 306 L 252 306
+      C 222 306 204 320 188 344 C 170 370 152 396 120 400 C 80 404 46 350 46 330 Z" opacity="0.9"/>
+
+    <!-- black centre section -->
+    <path fill="url(#core)" d="
+      M 214 176
+      L 426 176
+      C 452 176 466 196 462 222
+      L 452 286
+      C 448 306 432 318 412 318
+      L 228 318
+      C 208 318 192 306 188 286
+      L 178 222
+      C 174 196 188 176 214 176 Z"/>
+
+    <!-- touchpad -->
+    <path fill="url(#pad)" stroke="#d4d9e4" stroke-width="1.5" d="
+      M 214 70 L 426 70
+      C 436 70 442 78 442 88
+      L 436 158
+      C 434 172 424 180 410 180
+      L 230 180
+      C 216 180 206 172 204 158
+      L 198 88
+      C 198 78 204 70 214 70 Z"/>
+
+    <!-- light bar glow along the touchpad sides -->
+    <g opacity="0.95">
+      <path d="M 200 92 L 206 160 C 208 172 214 178 224 180" fill="none" stroke="#3b82f6" stroke-width="7" filter="url(#glow)"/>
+      <path d="M 440 92 L 434 160 C 432 172 426 178 416 180" fill="none" stroke="#3b82f6" stroke-width="7" filter="url(#glow)"/>
+      <path d="M 200 92 L 206 160 C 208 172 214 178 224 180" fill="none" stroke="url(#light)" stroke-width="3" stroke-linecap="round"/>
+      <path d="M 440 92 L 434 160 C 432 172 426 178 416 180" fill="none" stroke="url(#light)" stroke-width="3" stroke-linecap="round"/>
+    </g>
+
+    <!-- create / options -->
+    <rect x="176" y="96" width="8" height="26" rx="4" fill="#9aa1b3"/>
+    <rect x="456" y="96" width="8" height="26" rx="4" fill="#9aa1b3"/>
+
+    <!-- d-pad: four arrow keys pointing outward from the centre (147,206) -->
+    <g fill="#d3d7e1" stroke="#b3b9c8" stroke-width="1.2" stroke-linejoin="round">
+      <path d="M 136 164 Q 136 160 140 160 L 154 160 Q 158 160 158 164 L 158 184 L 147 196 L 136 184 Z"/>
+      <path d="M 136 164 Q 136 160 140 160 L 154 160 Q 158 160 158 164 L 158 184 L 147 196 L 136 184 Z" transform="rotate(90 147 206)"/>
+      <path d="M 136 164 Q 136 160 140 160 L 154 160 Q 158 160 158 164 L 158 184 L 147 196 L 136 184 Z" transform="rotate(180 147 206)"/>
+      <path d="M 136 164 Q 136 160 140 160 L 154 160 Q 158 160 158 164 L 158 184 L 147 196 L 136 184 Z" transform="rotate(270 147 206)"/>
+    </g>
+
+    <!-- face buttons (outlined, PS symbols) -->
+    <g fill="#eef0f5" stroke="#c5cad6" stroke-width="2">
+      <circle cx="500" cy="173" r="14"/>
+      <circle cx="533" cy="206" r="14"/>
+      <circle cx="500" cy="239" r="14"/>
+      <circle cx="467" cy="206" r="14"/>
+    </g>
+    <g fill="none" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round">
+      <path stroke="#3fb68b" d="M 500 165 L 507.5 178 L 492.5 178 Z"/>
+      <circle stroke="#e5536b" cx="533" cy="206" r="7"/>
+      <path stroke="#5b8def" d="M 494 233 L 506 245 M 506 233 L 494 245"/>
+      <rect stroke="#d77fc8" x="460.5" y="199.5" width="13" height="13" rx="1.5"/>
+    </g>
+
+    <!-- sticks -->
+    <circle cx="246" cy="260" r="40" fill="url(#stick)"/>
+    <circle cx="246" cy="260" r="29" fill="url(#stickTop)" stroke="#3a3e4e" stroke-width="2"/>
+    <circle cx="394" cy="260" r="40" fill="url(#stick)"/>
+    <circle cx="394" cy="260" r="29" fill="url(#stickTop)" stroke="#3a3e4e" stroke-width="2"/>
+    <ellipse cx="238" cy="250" rx="12" ry="7" fill="#ffffff" opacity="0.08"/>
+    <ellipse cx="386" cy="250" rx="12" ry="7" fill="#ffffff" opacity="0.08"/>
+
+    <!-- PS button + mic -->
+    <circle cx="320" cy="262" r="11" fill="#1c1e28" stroke="#474c5e" stroke-width="2"/>
+    <rect x="306" y="294" width="28" height="7" rx="3.5" fill="#3a3e4e"/>
+    <circle cx="320" cy="203" r="2.5" fill="#3a3e4e"/>
+    <circle cx="310" cy="203" r="2" fill="#3a3e4e"/>
+    <circle cx="330" cy="203" r="2" fill="#3a3e4e"/>
+
+    <!-- top highlight on the shell -->
+    <path d="M 120 120 C 140 84 166 74 196 72" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+    <path d="M 520 120 C 500 84 474 74 444 72" fill="none" stroke="#ffffff" stroke-width="4" stroke-linecap="round" opacity="0.9"/>
+  </g>
+</svg>

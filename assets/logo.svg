@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="fox" x1="60" y1="40" x2="452" y2="472" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB03A"/>
+      <stop offset="0.42" stop-color="#FF7034"/>
+      <stop offset="1" stop-color="#FF367D"/>
+    </linearGradient>
+    <radialGradient id="shine" cx="140" cy="60" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="scr" x1="0" y1="212" x2="0" y2="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1d1638"/>
+      <stop offset="1" stop-color="#0d0c1a"/>
+    </linearGradient>
+    <radialGradient id="sglow" cx="270" cy="330" r="170" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF367D" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#7C3AED" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ear" x1="0" y1="90" x2="0" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7a1d3a"/>
+      <stop offset="1" stop-color="#c0305a"/>
+    </linearGradient>
+    <filter id="pglow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+  <path d="M 256 150 L 210.56 150 A 30 30 0 0 1 186.99 138.57 L 114.44 46.49 A 16 16 0 0 0 86.09 53.78 L 56.42 233.47 A 40 40 0 0 1 55.26 238.45 L 23.02 345.92 A 16 16 0 0 0 28.06 362.77 L 113.56 434.59 A 50 50 0 0 0 127.86 443.01 L 231 482.44 A 70 70 0 0 0 281 482.44 L 384.14 443.01 A 50 50 0 0 0 398.44 434.59 L 483.94 362.77 A 16 16 0 0 0 488.98 345.92 L 456.74 238.45 A 40 40 0 0 1 455.58 233.47 L 425.91 53.78 A 16 16 0 0 0 397.56 46.49 L 325.01 138.57 A 30 30 0 0 1 301.44 150 Z" fill="url(#fox)"/>
+  <path d="M 256 150 L 210.56 150 A 30 30 0 0 1 186.99 138.57 L 114.44 46.49 A 16 16 0 0 0 86.09 53.78 L 56.42 233.47 A 40 40 0 0 1 55.26 238.45 L 23.02 345.92 A 16 16 0 0 0 28.06 362.77 L 113.56 434.59 A 50 50 0 0 0 127.86 443.01 L 231 482.44 A 70 70 0 0 0 281 482.44 L 384.14 443.01 A 50 50 0 0 0 398.44 434.59 L 483.94 362.77 A 16 16 0 0 0 488.98 345.92 L 456.74 238.45 A 40 40 0 0 1 455.58 233.47 L 425.91 53.78 A 16 16 0 0 0 397.56 46.49 L 325.01 138.57 A 30 30 0 0 1 301.44 150 Z" fill="url(#shine)"/>
+  <path d="M 150.26 149.85 A 9 9 0 0 0 152.62 136.62 L 117.43 91.94 A 9 9 0 0 0 101.48 96.05 L 89.29 169.82 A 9 9 0 0 0 102.88 178.96 Z" fill="url(#ear)"/>
+  <path d="M 361.74 149.85 A 9 9 0 0 1 359.38 136.62 L 394.57 91.94 A 9 9 0 0 1 410.52 96.05 L 422.71 169.82 A 9 9 0 0 1 409.12 178.96 Z" fill="url(#ear)"/>
+  <path d="M 110 264 A 42 42 0 0 1 152 222 L 360 222 A 42 42 0 0 1 402 264 L 402 366 A 42 42 0 0 1 360 408 L 152 408 A 42 42 0 0 1 110 366 Z" fill="url(#scr)"/>
+  <path d="M 110 264 A 42 42 0 0 1 152 222 L 360 222 A 42 42 0 0 1 402 264 L 402 366 A 42 42 0 0 1 360 408 L 152 408 A 42 42 0 0 1 110 366 Z" fill="url(#sglow)"/>
+  <path d="M 224 284.64 A 15 15 0 0 1 246.78 271.81 L 296.85 302.17 A 15 15 0 0 1 296.85 327.83 L 246.78 358.19 A 15 15 0 0 1 224 345.36 Z" fill="#ffffff" filter="url(#pglow)"/>
+</svg>

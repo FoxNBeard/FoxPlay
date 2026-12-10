@@ -1,0 +1,16 @@
+FoxPlay - PS5 Remote Play
+Copyright (c) FoxPlay. FoxPlay is not affiliated with or endorsed by Sony Interactive Entertainment.
+
+FoxPlay includes these open-source components:
+
+- libchiaki (Remote Play protocol), AGPL-3.0 with OpenSSL exception. Source: https://github.com/streetpea/chiaki-ng
+- FFmpeg (H.264/H.265 decoding), LGPL-2.1-or-later. Source: https://ffmpeg.org
+- SDL 3, zlib licence. https://libsdl.org
+- Dear ImGui, MIT licence. https://github.com/ocornut/imgui
+- OpenSSL (libcrypto), Apache-2.0. https://openssl.org
+- libcurl, curl licence (MIT-style). https://curl.se
+- Opus, BSD-3-Clause. https://opus-codec.org
+- json-c (MIT), libevent (BSD-3-Clause), miniupnpc (BSD-3-Clause), mingw-w64 runtime (winpthreads, MIT/ZPL)
+- Microsoft Edge WebView2 loader, (c) Microsoft, BSD-style WebView2 SDK licence.
+
+The complete source code of FoxPlay and these components is available on request, as their licences require.

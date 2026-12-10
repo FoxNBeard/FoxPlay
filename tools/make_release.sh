@@ -82,8 +82,14 @@ else:
 pat = re.compile(('(?i)(' + '|'.join(words) + ')').encode())
 bad = 0
 for f in glob.glob(sys.argv[1] + '/*') + [sys.argv[2]]:
-    for m in set(pat.findall(open(f, 'rb').read())):
-        print('  PRIVATE:', f, m[:60]); bad = 1
+    data = open(f, 'rb').read()
+    # Microsoft's own WebView2 bootstrapper rides inside the setup unchanged; its text isn't ours to check
+    if os.path.exists('installer/MicrosoftEdgeWebview2Setup.exe'):
+        data = data.replace(open('installer/MicrosoftEdgeWebview2Setup.exe', 'rb').read(), b'')
+    # check plain text and UTF-16 (Windows wide strings: every other byte is 0)
+    for text in (data, data[::2], data[1::2]):
+        for m in set(pat.findall(text)):
+            print('  PRIVATE:', f, m[:60]); bad = 1
 sys.exit(bad)
 PYEOF
 echo "  clean: no names, e-mail, user folders, build paths or home-network addresses"

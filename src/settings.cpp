@@ -50,6 +50,7 @@ void Settings::Load()
 	Get(j, "dualsense_features", dualsense_features);
 	Get(j, "rumble_strength", rumble_strength);
 	Get(j, "selected_console", selected_console);
+	Get(j, "auto_update", auto_update);
 	resolution = resolution == 720 ? 720 : 1080;
 	fps = fps == 30 ? 30 : 60;
 	bitrate_kbps = std::clamp(bitrate_kbps, 2000, 100000);
@@ -65,7 +66,7 @@ void Settings::Save() const
 		{"present_mode", (int)present}, {"sharpen", sharpen}, {"fullscreen", fullscreen},
 		{"show_stats", show_stats}, {"audio_buffer_ms", audio_buffer_ms},
 		{"dualsense_features", dualsense_features}, {"rumble_strength", rumble_strength},
-		{"selected_console", selected_console},
+		{"selected_console", selected_console}, {"auto_update", auto_update},
 	};
 	std::wstring tmp = SettingsPath() + L".tmp";
 	{

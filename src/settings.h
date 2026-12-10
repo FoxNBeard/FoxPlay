@@ -27,6 +27,7 @@ struct Settings
 	float rumble_strength = 1.0f;   // haptics -> rumble fallback (wireless / non-DualSense)
 	// misc
 	std::string selected_console;   // MAC of the console the Play button uses
+	bool auto_update = true;        // check GitHub releases for a newer FoxPlay (at start, then every 6 hours)
 
 	void Load();
 	void Save() const;

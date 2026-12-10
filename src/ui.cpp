@@ -456,6 +456,67 @@ static void DrawHome(App &app)
 		app.screen = Screen::Settings;
 	}
 
+	// update banner (top centre): a newer FoxPlay is on GitHub -> one click downloads, installs and restarts
+	{
+		Updater::State us = app.updater.GetState();
+		bool show = us == Updater::State::Available || us == Updater::State::Downloading ||
+			(us == Updater::State::Ready && app.update_install) || TestEnv("FOXPLAY_TEST_UPDATE_BANNER");
+		float k = Anim(ImGui::GetID("##updbanner"), show ? 1.0f : 0.0f, 8);
+		if(k > 0.01f)
+		{
+			std::string ver = app.updater.Version();
+			if(ver.empty())
+				ver = "0.7.0";
+			bool busy = us == Updater::State::Downloading || us == Updater::State::Ready;
+			std::string msg = busy ? (us == Updater::State::Ready ? "Starting the update" : "Downloading FoxPlay " + ver)
+			                       : "FoxPlay " + ver + " is available";
+			const char *icon = "\xEE\xA2\x96";   // download
+			ImVec2 ms = TextSize(app.fonts.ui, 14, msg.c_str());
+			const char *btn = "Update";
+			ImVec2 bs = TextSize(app.fonts.strong, 13.5f, btn);
+			float h = S(38), pad = S(16), bw = bs.x + S(28);
+			float w = pad + S(18) + S(10) + ms.x + S(14) + (busy ? S(120) : bw) + S(5);
+			ImVec2 a(std::floor(cx - w / 2), std::floor(S(16) + S(-12) * (1 - k))), b(a.x + w, a.y + h);
+			ImGui::PushStyleVar(ImGuiStyleVar_Alpha, k);
+			SoftShadow(dl, a, b, h / 2, ImVec4(t.accent2.x, t.accent2.y, t.accent2.z, 0.30f * k), S(18), S(4));
+			dl->AddRectFilled(a, b, Col(ImVec4(0.06f, 0.06f, 0.10f, 0.92f), k), h / 2);
+			{
+				int v0 = dl->VtxBuffer.Size;
+				dl->AddRect(a, b, Col(ImVec4(1, 1, 1, 0.6f * k)), h / 2, 0, S(1.2f));
+				ShadeGradient(dl, v0, a, b, t.accent, t.accent2);
+			}
+			float cy = a.y + h / 2, x = a.x + pad;
+			ImVec2 is = TextSize(app.fonts.ui, 16, icon);
+			GradientText(dl, app.fonts.ui, S(16), Snap(ImVec2(x, cy - is.y / 2)), icon, t.accent, t.accent2);
+			x += S(18) + S(10);
+			dl->AddText(app.fonts.ui, S(14), Snap(ImVec2(x, cy - ms.y / 2)), Col(ImVec4(0.95f, 0.95f, 0.97f, 1), k), msg.c_str());
+			x += ms.x + S(14);
+			if(busy)
+			{
+				ImVec2 pa(x, cy - S(3)), pb(x + S(104), cy + S(3));
+				dl->AddRectFilled(pa, pb, Col(ImVec4(1, 1, 1, 0.10f), k), S(3));
+				float p = us == Updater::State::Ready ? 1.0f : Anim(ImGui::GetID("##updprog"), app.updater.Progress(), 10);
+				if(p > 0.005f)
+					GradientRect(dl, pa, ImVec2(pa.x + std::max(S(6), (pb.x - pa.x) * p), pb.y), S(3), t.accent, t.accent2, k);
+			}
+			else
+			{
+				ImVec2 ba(x, a.y + S(5)), bb(x + bw, b.y - S(5));
+				ImGui::SetCursorScreenPos(a);
+				bool clicked = ImGui::InvisibleButton("##updatebtn", ImVec2(w, h));
+				bool hov = ImGui::IsItemHovered();
+				if(hov)
+					ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+				float hk = Anim(ImGui::GetID("##updhov"), hov ? 1.0f : 0.0f, 12);
+				GradientRect(dl, ba, bb, (bb.y - ba.y) / 2, Lighten(t.accent, 0.08f * hk), Lighten(t.accent2, 0.08f * hk), k);
+				dl->AddText(app.fonts.strong, S(13.5f), Snap(ImVec2(ba.x + (bw - bs.x) / 2, cy - bs.y / 2)), Col(ImVec4(1, 1, 1, 1), k), btn);
+				if(clicked && us == Updater::State::Available)
+					app.UpdateNow();
+			}
+			ImGui::PopStyleVar();
+		}
+	}
+
 	Console *c = app.SelectedConsole();
 	const UiImage &pad = GetUiImage(IMG_CONTROLLER);
 	float top = std::floor(std::max(S(70), ds.y * 0.5f - S(250)) + g_slide);
@@ -829,6 +890,51 @@ static void DrawSettings(App &app)
 	}
 	EndCard();
 
+	SectionTitle("Updates");
+	BeginCard("##updates");
+	{
+		changed |= Toggle("Check for updates automatically", &s.auto_update, "Looks for a new FoxPlay on GitHub when it starts and every 6 hours");
+		Updater &u = app.updater;
+		Updater::State us = u.GetState();
+		std::string line;
+		ImVec4 col = t.text_dim;
+		switch(us)
+		{
+		case Updater::State::Idle: line = std::string("FoxPlay ") + FOXPLAY_VERSION; break;
+		case Updater::State::Checking: line = "Checking for updates..."; break;
+		case Updater::State::UpToDate: line = std::string("FoxPlay ") + FOXPLAY_VERSION + " is up to date"; col = t.good; break;
+		case Updater::State::Available: line = "FoxPlay " + u.Version() + " is available"; col = t.accent; break;
+		case Updater::State::Downloading:
+		{
+			char b[64];
+			snprintf(b, sizeof(b), "Downloading FoxPlay %s  %d%%", u.Version().c_str(), (int)(u.Progress() * 100));
+			line = b;
+			break;
+		}
+		case Updater::State::Ready: line = "Starting the update..."; break;
+		case Updater::State::Failed: line = "Update check failed: " + u.Error(); col = t.warn; break;
+		}
+		ImGui::AlignTextToFramePadding();
+		ImGui::PushStyleColor(ImGuiCol_Text, col);
+		ImGui::TextUnformatted(line.c_str());
+		ImGui::PopStyleColor();
+		ImGui::SameLine(ImGui::GetContentRegionMax().x - S(150));
+		bool busy = us == Updater::State::Checking || us == Updater::State::Downloading || us == Updater::State::Ready;
+		ImGui::BeginDisabled(busy || app.InStreamSettings());
+		if(us == Updater::State::Available)
+		{
+			if(ImGui::Button("Update now", ImVec2(S(150), 0)))
+			{
+				app.screen = Screen::Home;
+				app.UpdateNow();
+			}
+		}
+		else if(ImGui::Button("Check now", ImVec2(S(150), 0)))
+			u.Check(true);
+		ImGui::EndDisabled();
+	}
+	EndCard();
+
 	SectionTitle("About");
 	BeginCard("##about");
 	{
@@ -841,6 +947,8 @@ static void DrawSettings(App &app)
 	}
 	EndCard();
 	ImGui::Dummy(ImVec2(0, S(24)));
+	if(TestEnv("FOXPLAY_TEST_SCROLL_END"))
+		ImGui::SetScrollY(ImGui::GetScrollMaxY());   // test hook: screenshot the bottom of the settings
 	ImGui::EndChild();
 	(void)t;
 	if(changed)

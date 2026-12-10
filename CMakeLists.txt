@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FoxPlay VERSION 0.6.0 LANGUAGES C CXX)
+project(FoxPlay VERSION 0.7.0 LANGUAGES C CXX)
 # privacy: source paths (e.g. from __FILE__ in log/assert macros) become relative, so no build-PC folders ship
 add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=" "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
 
@@ -42,6 +42,7 @@ target_link_libraries(imgui PUBLIC SDL3::SDL3 d3d11 dxgi d3dcompiler)
 add_executable(FoxPlay WIN32
 	src/main.cpp
 	src/app.cpp
+	src/updater.cpp
 	src/applog.cpp
 	src/settings.cpp
 	src/consoles.cpp
@@ -58,7 +59,7 @@ add_executable(FoxPlay WIN32
 	src/foxplay.rc)
 target_include_directories(FoxPlay PRIVATE src ${CMAKE_CURRENT_SOURCE_DIR}/third-party ${CMAKE_CURRENT_SOURCE_DIR}/third-party/webview2/include)
 target_link_libraries(FoxPlay PRIVATE chiaki-lib imgui PkgConfig::FFMPEG SDL3::SDL3
-	d3d11 dxgi d3dcompiler dwmapi iphlpapi ws2_32 avrt winmm ole32 shell32 crypt32 uuid windowscodecs shlwapi winhttp)
+	d3d11 dxgi d3dcompiler dwmapi iphlpapi ws2_32 avrt winmm ole32 shell32 crypt32 uuid windowscodecs shlwapi winhttp bcrypt)
 set_target_properties(FoxPlay PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 # Release/installer builds: -DFOXPLAY_TEST_HOOKS=OFF compiles all developer test hooks out
 option(FOXPLAY_TEST_HOOKS "Developer test hooks (env vars) in the exe" ON)

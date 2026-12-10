@@ -11,6 +11,7 @@
 #include <SDL3/SDL.h>
 #include <chiaki/regist.h>
 #include "psn.h"
+#include "updater.h"
 #include <imgui.h>
 
 #include <atomic>
@@ -112,6 +113,9 @@ public:
 	Renderer renderer;
 	Discovery discovery;
 	Gamepads gamepads;
+	Updater updater;
+	bool update_install = false;        // user pressed Update: install as soon as the download is ready
+	void UpdateNow();
 	void WatchControllers();            // toasts: controller lost / back, battery low (while streaming)
 	int pads_seen = -1;
 	bool battery_warned = false;

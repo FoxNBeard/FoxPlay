@@ -3,6 +3,7 @@
 //   FoxPlay-Setup.exe                    install / update (animated screens)
 //   FoxPlay-Setup.exe --quiet [--desktop] install without a window
 //   "Uninstall FoxPlay.exe" --uninstall [--quiet]
+//   FoxPlay-Setup.exe --update [--wait <pid>]   started by FoxPlay's updater: installs right away, then starts FoxPlay
 #include "setup_core.h"
 
 #include "applog.h"
@@ -169,6 +170,7 @@ enum class Screen { Welcome, Working, Done, Error };
 struct Ui
 {
 	bool uninstall = false;
+	bool update_mode = false;
 	Screen screen = Screen::Welcome;
 	double screen_t0 = 0;
 	bool desktop = true;
@@ -273,7 +275,7 @@ static void TitleBar(ImDrawList *dl, ImVec2 ds, Ui &ui)
 	const Theme &t = CurrentTheme();
 	// small brand mark + window name (the big logo lives in the page)
 	LogoMark(dl, ImVec2(S(18), S(14)), S(26), 0);
-	dl->AddText(g_font_strong, S(14), ImVec2(S(52), S(19)), Col(t.text, 0.85f), ui.uninstall ? "Uninstall FoxPlay" : "FoxPlay Setup");
+	dl->AddText(g_font_strong, S(14), ImVec2(S(52), S(19)), Col(t.text, 0.85f), ui.uninstall ? "Uninstall FoxPlay" : ui.update_mode ? "FoxPlay Update" : "FoxPlay Setup");
 	ImGui::SetCursorScreenPos(ImVec2(ds.x - S(92), S(8)));
 	if(IconButton("##min", ICON_MIN, nullptr))
 		ShowWindow(g_hwnd, SW_MINIMIZE);
@@ -437,6 +439,8 @@ static void DrawUi(Ui &ui)
 		LogoMark(dl, ImVec2(c.x - ls * 0.6f, c.y - ls * 0.6f), ls * 1.2f, 0);
 		float y = c.y + ls + S(20);
 		std::string status = ui.job.Status();
+		if(ui.update_mode && (status.empty() || status == "FoxPlay is ready"))
+			status = "Updating FoxPlay";
 		bool waiting = status.rfind("Close FoxPlay", 0) == 0;
 		Font(g_font_strong, 22);
 		CenteredText(dl, g_font_strong, 22, cx, y, Col(waiting ? t.warn : t.text), status.empty() ? "Getting ready" : status.c_str());
@@ -455,12 +459,29 @@ static void DrawUi(Ui &ui)
 		ImVec2 c(cx, S(150));
 		SuccessBadge(dl, c, S(50), st, ui.uninstall);
 		float y = c.y + S(84) + lift;
-		Wordmark(dl, cx, y, ui.uninstall ? "FoxPlay is removed" : "FoxPlay is ready", 34);
+		Wordmark(dl, cx, y, ui.uninstall ? "FoxPlay is removed" : ui.update_mode ? "FoxPlay is updated" : "FoxPlay is ready", 34);
 		y += S(54);
+		std::string sub = ui.update_mode ? "Version " + setup::PayloadVersion() + ". Starting FoxPlay..." : "";
 		CenteredText(dl, g_font_ui, 15, cx, y, Col(t.text_dim),
-			ui.uninstall ? "Everything is gone. Thanks for playing." : "Find it in the Start menu any time.");
+			ui.uninstall ? "Everything is gone. Thanks for playing." : ui.update_mode ? sub.c_str() : "Find it in the Start menu any time.");
+		if(ui.update_mode && st > 2.2f)
+		{
+			ui.launch_after = true;
+			ui.quit = true;
+		}
 		y += S(50);
-		if(ui.uninstall)
+		if(ui.update_mode)
+		{
+			// no buttons: FoxPlay starts by itself; a short bar shows it's on its way
+			float pw = S(220), k = Clamp01((st - 0.3f) / 1.9f);
+			ProgressBar(dl, ImVec2(cx - pw / 2, y + S(18)), ImVec2(cx + pw / 2, y + S(24)), k);
+			if(enter)
+			{
+				ui.launch_after = true;
+				ui.quit = true;
+			}
+		}
+		else if(ui.uninstall)
 		{
 			ImGui::SetCursorScreenPos(ImVec2(cx - bw / 2, y));
 			if(BigButton("##close2", nullptr, "Close", ImVec2(bw, bh), true) || enter || esc)
@@ -547,6 +568,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 	wchar_t **argv = CommandLineToArgvW(GetCommandLineW(), &argc);
 	bool quiet = HasArg(argc, argv, L"--quiet");
 	bool uninstall = HasArg(argc, argv, L"--uninstall") || !setup::HasPayload();
+	bool update_mode = !uninstall && HasArg(argc, argv, L"--update");
 
 	// only one setup at a time
 	HANDLE single = CreateMutexW(nullptr, TRUE, L"FoxPlay.Setup");
@@ -570,6 +592,20 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 				if(p)
 				{
 					WaitForSingleObject(p, 10000);
+					CloseHandle(p);
+				}
+			}
+	}
+	if(update_mode)
+	{
+		// FoxPlay started us and is closing: give it a moment so the window doesn't open on "Close FoxPlay"
+		for(int i = 1; i + 1 < argc; i++)
+			if(!wcscmp(argv[i], L"--wait"))
+			{
+				HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)_wtoi(argv[i + 1]));
+				if(p)
+				{
+					WaitForSingleObject(p, 15000);
 					CloseHandle(p);
 				}
 			}
@@ -648,6 +684,15 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 	ui.uninstall = uninstall;
 	ui.installed = setup::InstalledVersion();
 	ui.Go(Screen::Welcome);
+	if(update_mode)
+	{
+		// keep the user's choice: a desktop shortcut stays only if there is one now
+		ui.update_mode = true;
+		ui.desktop = GetFileAttributesW(setup::GetPaths().desktop.c_str()) != INVALID_FILE_ATTRIBUTES;
+		ui.job.Install(ui.desktop);
+		g_busy = true;
+		ui.Go(Screen::Working);
+	}
 
 	auto frame = [&] {
 		ImGui_ImplDX11_NewFrame();

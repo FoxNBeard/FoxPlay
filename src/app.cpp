@@ -55,6 +55,8 @@ bool App::Init()
 	SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 	// test instances (env hooks) never read controllers and never connect, so they can't touch a real session
 	test_instance = TestEnv("FOXPLAY_TEST_VIDEO") || TestEnv("FOXPLAY_SCREEN");
+	if(!test_instance)
+		updater.CleanOldDownloads();
 	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (test_instance ? 0 : SDL_INIT_GAMEPAD)))
 	{
 		Log("SDL_Init failed: %s", SDL_GetError());
@@ -486,6 +488,14 @@ void App::LogLatencyReport()
 		p50, p95, p99, L.ss_net / n, L.ss_arrive / n, L.ss_decode / n, L.ss_wait / n,
 		L.ss_nd ? (std::to_string(L.ss_display / (double)L.ss_nd).substr(0, 4) + " ms").c_str() : "unknown (composed)");
 	lstats = LatencyStats();
+}
+
+void App::UpdateNow()
+{
+	if(stream)
+		return;   // never in the middle of a session
+	update_install = true;
+	updater.Download();
 }
 
 void App::WatchControllers()
@@ -1076,6 +1086,27 @@ int App::Run()
 		}
 		PumpEvents();
 		UpdateFlow();
+		if(!test_instance || TestEnv("FOXPLAY_TEST_UPDATE_URL"))
+			updater.Tick();
+		if(TestEnv("FOXPLAY_TEST_UPDATE_AUTO") && updater.GetState() == Updater::State::Available && !update_install)
+			UpdateNow();   // test hook: press Update by itself
+		if(update_install)
+		{
+			Updater::State us = updater.GetState();
+			if(us == Updater::State::Failed)
+			{
+				update_install = false;
+				Toast("Update failed: " + updater.Error(), true);
+			}
+			else if(us == Updater::State::Ready && !stream)
+			{
+				update_install = false;
+				if(updater.StartInstaller())
+					quit = true;   // the installer waits for FoxPlay to close, updates it and starts it again
+				else
+					Toast("Update failed: " + updater.Error(), true);
+			}
+		}
 		if(quit)
 			break;
 		if(autoplay_at > 0 && NowMs() >= autoplay_at && screen == Screen::Home)

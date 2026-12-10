@@ -27,6 +27,7 @@
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.
 - **Controller status.** Battery level, USB/Bluetooth, and a light that flashes on every button press, on the home screen and while playing.
 - **Live stats.** Press F1 to see frame rate, latency and dropped frames.
+- **Automatic updates.** FoxPlay tells you when a new version is out; one click downloads, checks and installs it, then FoxPlay restarts.
 
 <p align="center">
   <img src="docs/settings.png" width="820" alt="FoxPlay settings">
@@ -65,7 +66,7 @@ FoxPlay installs for your Windows user only (no admin rights needed). Everything
 
 ## Privacy
 
-FoxPlay only talks to your PS5 and to PlayStation's sign-in page. It sends nothing anywhere else, has no tracking, and keeps your pairing data encrypted for your Windows user.
+FoxPlay only talks to your PS5, to PlayStation's sign-in page, and to GitHub to check this repository for a new version (at start and every 6 hours; you can turn this off in *Settings → Updates*). It has no tracking and keeps your pairing data encrypted for your Windows user.
 
 ## Building from source
 

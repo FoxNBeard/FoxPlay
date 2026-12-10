@@ -47,6 +47,7 @@ static void ReadOpts(const json &j, StreamOpts &o)
 	Get(j, "present_mode", pm);
 	o.present = pm == 1 ? PresentMode::VSync : PresentMode::LowestLatency;
 	Get(j, "sharpen", o.sharpen);
+	Get(j, "smooth_motion", o.smooth);
 	o.Clamp();
 }
 
@@ -59,6 +60,7 @@ static void WriteOpts(json &j, const StreamOpts &o)
 	j["hdr"] = o.hdr;
 	j["present_mode"] = (int)o.present;
 	j["sharpen"] = o.sharpen;
+	j["smooth_motion"] = o.smooth;
 }
 
 GameProfile *Settings::FindProfile(const std::string &title_id)

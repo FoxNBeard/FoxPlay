@@ -128,6 +128,256 @@ float4 main(float4 pos : SV_Position) : SV_Target
 }
 )";
 
+
+// ---------------------------------------------------------------- smooth motion (frame generation)
+// Each decoded frame is converted once into an RGB texture at its own size (in the output's encoding).
+// Motion between the last two frames is found by block matching on a small luma copy, searched
+// symmetrically around the halfway point (prev(p - d) vs cur(p + d)), so the in-between frame has
+// no holes. Coarse search at 1/4 size, refined at 1/2 size, then every output pixel picks the best of
+// its four nearest block vectors (clean object edges) and averages the two motion-compensated samples.
+
+// rgb (full size) -> luma at half size
+static const char *kCSDown = R"(
+Texture2D<float4> src : register(t0);
+RWTexture2D<float> dst : register(u0);
+cbuffer C : register(b0) { int2 size; int2 pad; };
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+	if(any(int2(id.xy) >= size))
+		return;
+	int2 p = int2(id.xy) * 2;
+	float3 w = float3(0.299, 0.587, 0.114);
+	float l = dot(src[p].rgb, w) + dot(src[p + int2(1, 0)].rgb, w) + dot(src[p + int2(0, 1)].rgb, w) + dot(src[p + int2(1, 1)].rgb, w);
+	dst[id.xy] = l * 0.25;
+}
+)";
+
+// luma half -> quarter
+static const char *kCSDown2 = R"(
+Texture2D<float> src : register(t0);
+RWTexture2D<float> dst : register(u0);
+cbuffer C : register(b0) { int2 size; int2 pad; };
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+	if(any(int2(id.xy) >= size))
+		return;
+	int2 p = int2(id.xy) * 2;
+	dst[id.xy] = (src[p] + src[p + int2(1, 0)] + src[p + int2(0, 1)] + src[p + int2(1, 1)]) * 0.25;
+}
+)";
+
+// Block search. One 8x8 thread group per 8x8 block; each thread tries a share of the candidates.
+// COARSE: full search +-R around 0.  FINE: +-2 around the 5 coarse vectors nearby (scaled x2).
+#define SEARCH_COMMON R"(
+Texture2D<float> lp : register(t0);
+Texture2D<float> lc : register(t1);
+Texture2D<float2> coarse : register(t2);
+RWTexture2D<float2> mv : register(u0);
+cbuffer C : register(b0) { int2 size; int2 grid; int2 cgrid; int2 pad; };
+groupshared float best_cost[64];
+groupshared float2 best_d[64];
+float Cost(int2 b0, int2 d)
+{
+	float s = 0;
+	[unroll] for(int y = 0; y < 8; y++)
+		[unroll] for(int x = 0; x < 8; x++)
+		{
+			int2 p = b0 + int2(x, y);
+			int2 a = clamp(p - d, 0, size - 1), c = clamp(p + d, 0, size - 1);
+			s += abs(lp[a] - lc[c]);
+		}
+	return s / 64 + 0.0004 * length(float2(d));   // slight preference for small motion (flat areas stay still)
+}
+void Reduce(uint t)
+{
+	GroupMemoryBarrierWithGroupSync();
+	[unroll] for(uint k = 32; k > 0; k >>= 1)
+	{
+		if(t < k && best_cost[t + k] < best_cost[t])
+		{
+			best_cost[t] = best_cost[t + k];
+			best_d[t] = best_d[t + k];
+		}
+		GroupMemoryBarrierWithGroupSync();
+	}
+}
+SamplerState sl : register(s0);
+float CostF(int2 b0, float2 d)
+{
+	float s = 0;
+	float2 inv = 1.0 / float2(size);
+	[unroll] for(int y = 0; y < 8; y++)
+		[unroll] for(int x = 0; x < 8; x++)
+		{
+			float2 p = float2(b0 + int2(x, y)) + 0.5;
+			s += abs(lp.SampleLevel(sl, (p - d) * inv, 0) - lc.SampleLevel(sl, (p + d) * inv, 0));
+		}
+	return s / 64 + 0.0004 * length(d);
+}
+)"
+
+static const char *kCSCoarse = SEARCH_COMMON R"(
+[numthreads(64, 1, 1)]
+void main(uint3 gid : SV_GroupID, uint t : SV_GroupIndex)
+{
+	int2 b0 = int2(gid.xy) * 8;
+	const int R = 10, W = 2 * R + 1;
+	float bc = 1e9;
+	int2 bd = 0;
+	for(int i = (int)t; i < W * W; i += 64)
+	{
+		int2 d = int2(i % W, i / W) - R;
+		float c = Cost(b0, d);
+		if(c < bc) { bc = c; bd = d; }
+	}
+	best_cost[t] = bc;
+	best_d[t] = float2(bd);
+	Reduce(t);
+	if(t == 0)
+		mv[gid.xy] = best_d[0];
+}
+)";
+
+static const char *kCSFine = SEARCH_COMMON R"(
+[numthreads(64, 1, 1)]
+void main(uint3 gid : SV_GroupID, uint t : SV_GroupIndex)
+{
+	int2 b0 = int2(gid.xy) * 8;
+	int2 cb = clamp(int2(gid.xy) / 2, 0, cgrid - 1);
+	int2 pred[6] = { int2(coarse[cb] * 2), int2(coarse[clamp(cb + int2(1, 0), 0, cgrid - 1)] * 2),
+		int2(coarse[clamp(cb - int2(1, 0), 0, cgrid - 1)] * 2), int2(coarse[clamp(cb + int2(0, 1), 0, cgrid - 1)] * 2),
+		int2(coarse[clamp(cb - int2(0, 1), 0, cgrid - 1)] * 2), int2(0, 0) };
+	float bc = 1e9;
+	int2 bd = 0;
+	for(int i = (int)t; i < 6 * 25; i += 64)
+	{
+		int2 d = pred[i / 25] + int2(i % 5, (i % 25) / 5) - 2;
+		float c = Cost(b0, d);
+		if(c < bc) { bc = c; bd = d; }
+	}
+	best_cost[t] = bc;
+	best_d[t] = float2(bd);
+	Reduce(t);
+	// sub-pixel: quarter-pixel steps around the best whole-pixel vector (bilinear samples)
+	float2 base = best_d[0];
+	float sc = best_cost[0];
+	GroupMemoryBarrierWithGroupSync();
+	if(t < 49)
+	{
+		float2 d = base + (float2(t % 7, t / 7) - 3) * 0.25;
+		best_cost[t] = t == 24 ? sc : CostF(b0, d);
+		best_d[t] = d;
+	}
+	else
+	{
+		best_cost[t] = 1e9;
+		best_d[t] = base;
+	}
+	Reduce(t);
+	if(t == 0)
+		mv[gid.xy] = best_d[0];
+}
+)";
+
+// Vector median over 3x3 blocks: a lone wrong vector (common in flat areas) is replaced by its neighbours'
+static const char *kCSMedian = R"(
+Texture2D<float2> src : register(t0);
+RWTexture2D<float2> dst : register(u0);
+cbuffer C : register(b0) { int2 grid; int2 pad; };
+[numthreads(8, 8, 1)]
+void main(uint3 id : SV_DispatchThreadID)
+{
+	int2 g = int2(id.xy);
+	if(any(g >= grid))
+		return;
+	float2 v[9];
+	[unroll] for(int i = 0; i < 9; i++)
+		v[i] = src[clamp(g + int2(i % 3 - 1, i / 3 - 1), 0, grid - 1)];
+	float best = 1e9;
+	float2 r = v[4];
+	[unroll] for(int a = 0; a < 9; a++)
+	{
+		float s = 0;
+		[unroll] for(int b = 0; b < 9; b++)
+			s += length(v[a] - v[b]);
+		if(s < best) { best = s; r = v[a]; }
+	}
+	dst[g] = r;
+}
+)";
+
+// Final picture: letterboxed like the normal video pass. mid = 0 shows the current frame as is.
+static const char *kPSSmooth = R"(
+cbuffer P : register(b0)
+{
+	float2 frame_size;
+	float2 dst_origin;
+	float2 dst_size;
+	float2 half_size;
+	int2 grid;
+	float mid;
+	float pad;
+};
+Texture2D<float4> rp : register(t0);
+Texture2D<float4> rc : register(t1);
+Texture2D<float> lp : register(t2);
+Texture2D<float> lc : register(t3);
+Texture2D<float2> mv : register(t4);
+SamplerState s : register(s0);
+float Err(float2 h, float2 d)
+{
+	float e = 0;
+	[unroll] for(int i = 0; i < 5; i++)
+	{
+		float2 o = i == 0 ? float2(0, 0) : (i == 1 ? float2(1.5, 0) : (i == 2 ? float2(-1.5, 0) : (i == 3 ? float2(0, 1.5) : float2(0, -1.5))));
+		e += abs(lp.SampleLevel(s, (h + o - d) / half_size, 0) - lc.SampleLevel(s, (h + o + d) / half_size, 0));
+	}
+	return e;
+}
+float4 main(float4 pos : SV_Position) : SV_Target
+{
+	float2 rel = (pos.xy - dst_origin) / dst_size;
+	if(rel.x < 0 || rel.y < 0 || rel.x > 1 || rel.y > 1)
+		return float4(0, 0, 0, 1);
+	float2 p = rel * frame_size;
+	if(mid == 0)
+		return float4(rc.SampleLevel(s, p / frame_size, 0).rgb, 1);
+	float2 h = p * 0.5;
+	float2 bc = h / 8 - 0.5;
+	int2 i0 = (int2)floor(bc);
+	float2 f = bc - i0;
+	float2 v00 = mv[clamp(i0, 0, grid - 1)], v10 = mv[clamp(i0 + int2(1, 0), 0, grid - 1)];
+	float2 v01 = mv[clamp(i0 + int2(0, 1), 0, grid - 1)], v11 = mv[clamp(i0 + int2(1, 1), 0, grid - 1)];
+	float2 vb = lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
+	float2 c[5] = { vb, v00, v10, v01, v11 };
+	float be = 1e9;
+	float2 bd = 0;
+	[unroll] for(int k = 0; k < 5; k++)
+	{
+		float e = Err(h, c[k]) + (k == 0 ? 0 : 0.01);   // the smooth (blended) field wins ties
+		if(e < be) { be = e; bd = c[k]; }
+	}
+	float2 d = bd * 2;   // half size -> full size
+	float3 a = rp.SampleLevel(s, (p - d) / frame_size, 0).rgb;
+	float3 b = rc.SampleLevel(s, (p + d) / frame_size, 0).rgb;
+	return float4((a + b) * 0.5, 1);
+}
+)";
+
+struct alignas(16) SmoothCB
+{
+	float frame_size[2], dst_origin[2], dst_size[2], half_size[2];
+	int grid[2];
+	float mid, pad;
+};
+
+struct alignas(16) CsCB
+{
+	int a[2], b[2], c[2], d[2];
+};
+
 struct alignas(16) VideoCB
 {
 	float tex_size[2], frame_size[2], dst_origin[2], dst_size[2];
@@ -310,6 +560,9 @@ void Renderer::Resize()
 void Renderer::Shutdown()
 {
 	ReleaseUiLayer();
+	SmoothRelease();
+	SAFE_RELEASE(sm_down); SAFE_RELEASE(sm_down2); SAFE_RELEASE(sm_coarse); SAFE_RELEASE(sm_fine);
+	SAFE_RELEASE(sm_ps); SAFE_RELEASE(sm_cb); SAFE_RELEASE(sm_cscb); SAFE_RELEASE(sm_median);
 	SAFE_RELEASE(blend_premul);
 	SAFE_RELEASE(cb_ui);
 	SAFE_RELEASE(ps_ui);
@@ -715,6 +968,303 @@ bool Renderer::FullscreenOptimized()
 	bool r = SUCCEEDED(media->GetFrameStatisticsMedia(&st)) && st.CompositionMode != DXGI_FRAME_PRESENTATION_MODE_COMPOSED;
 	media->Release();
 	return r;
+}
+
+// ---------------------------------------------------------------- smooth motion
+
+bool Renderer::SmoothPipeline()
+{
+	if(sm_ps)
+		return true;
+	ID3DBlob *b[6] = { Compile(kCSDown, "cs_5_0"), Compile(kCSDown2, "cs_5_0"), Compile(kCSCoarse, "cs_5_0"),
+		Compile(kCSFine, "cs_5_0"), Compile(kPSSmooth, "ps_5_0"), Compile(kCSMedian, "cs_5_0") };
+	bool ok = b[0] && b[1] && b[2] && b[3] && b[4] && b[5];
+	if(ok)
+	{
+		device->CreateComputeShader(b[0]->GetBufferPointer(), b[0]->GetBufferSize(), nullptr, &sm_down);
+		device->CreateComputeShader(b[1]->GetBufferPointer(), b[1]->GetBufferSize(), nullptr, &sm_down2);
+		device->CreateComputeShader(b[2]->GetBufferPointer(), b[2]->GetBufferSize(), nullptr, &sm_coarse);
+		device->CreateComputeShader(b[3]->GetBufferPointer(), b[3]->GetBufferSize(), nullptr, &sm_fine);
+		device->CreatePixelShader(b[4]->GetBufferPointer(), b[4]->GetBufferSize(), nullptr, &sm_ps);
+		device->CreateComputeShader(b[5]->GetBufferPointer(), b[5]->GetBufferSize(), nullptr, &sm_median);
+		D3D11_BUFFER_DESC bd = {};
+		bd.ByteWidth = sizeof(SmoothCB);
+		bd.Usage = D3D11_USAGE_DYNAMIC;
+		bd.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+		bd.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+		device->CreateBuffer(&bd, nullptr, &sm_cb);
+		bd.ByteWidth = sizeof(CsCB);
+		device->CreateBuffer(&bd, nullptr, &sm_cscb);
+	}
+	for(auto *x : b)
+		if(x)
+			x->Release();
+	return ok && sm_down && sm_down2 && sm_coarse && sm_fine && sm_ps && sm_median && sm_cb && sm_cscb;
+}
+
+static bool MakeTex(ID3D11Device *dev, int w, int h, DXGI_FORMAT fmt, UINT bind, ID3D11Texture2D **t,
+	ID3D11ShaderResourceView **srv, ID3D11RenderTargetView **rtv, ID3D11UnorderedAccessView **uav)
+{
+	D3D11_TEXTURE2D_DESC td = {};
+	td.Width = (UINT)w;
+	td.Height = (UINT)h;
+	td.MipLevels = td.ArraySize = 1;
+	td.Format = fmt;
+	td.SampleDesc.Count = 1;
+	td.BindFlags = bind;
+	if(FAILED(dev->CreateTexture2D(&td, nullptr, t)))
+		return false;
+	if(srv && FAILED(dev->CreateShaderResourceView(*t, nullptr, srv)))
+		return false;
+	if(rtv && FAILED(dev->CreateRenderTargetView(*t, nullptr, rtv)))
+		return false;
+	if(uav && FAILED(dev->CreateUnorderedAccessView(*t, nullptr, uav)))
+		return false;
+	return true;
+}
+
+void Renderer::SmoothRelease()
+{
+	for(int i = 0; i < 2; i++)
+	{
+		SAFE_RELEASE(sm_rgb_srv[i]); SAFE_RELEASE(sm_rgb_rtv[i]); SAFE_RELEASE(sm_rgb[i]);
+		SAFE_RELEASE(sm_lh_srv[i]); SAFE_RELEASE(sm_lh_uav[i]); SAFE_RELEASE(sm_lh[i]);
+		SAFE_RELEASE(sm_lq_srv[i]); SAFE_RELEASE(sm_lq_uav[i]); SAFE_RELEASE(sm_lq[i]);
+	}
+	SAFE_RELEASE(sm_mvq_srv); SAFE_RELEASE(sm_mvq_uav); SAFE_RELEASE(sm_mvq);
+	SAFE_RELEASE(sm_mv_srv); SAFE_RELEASE(sm_mv_uav); SAFE_RELEASE(sm_mv);
+	SAFE_RELEASE(sm_mvq2_srv); SAFE_RELEASE(sm_mvq2_uav); SAFE_RELEASE(sm_mvq2);
+	SAFE_RELEASE(sm_mv2_srv); SAFE_RELEASE(sm_mv2_uav); SAFE_RELEASE(sm_mv2);
+	sm_w = sm_h = 0;
+	sm_frames = 0;
+}
+
+bool Renderer::SmoothResources(int w, int h)
+{
+	if(sm_rgb[0] && sm_w == w && sm_h == h)
+		return true;
+	SmoothRelease();
+	int hw = w / 2, hh = h / 2, qw = hw / 2, qh = hh / 2;
+	bool ok = true;
+	for(int i = 0; i < 2 && ok; i++)
+	{
+		ok = MakeTex(device, w, h, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, &sm_rgb[i], &sm_rgb_srv[i], &sm_rgb_rtv[i], nullptr)
+			&& MakeTex(device, hw, hh, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_lh[i], &sm_lh_srv[i], nullptr, &sm_lh_uav[i])
+			&& MakeTex(device, qw, qh, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_lq[i], &sm_lq_srv[i], nullptr, &sm_lq_uav[i]);
+	}
+	sm_grid[0] = (hw + 7) / 8; sm_grid[1] = (hh + 7) / 8;
+	sm_cgrid[0] = (qw + 7) / 8; sm_cgrid[1] = (qh + 7) / 8;
+	ok = ok && MakeTex(device, sm_cgrid[0], sm_cgrid[1], DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_mvq, &sm_mvq_srv, nullptr, &sm_mvq_uav)
+		&& MakeTex(device, sm_cgrid[0], sm_cgrid[1], DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_mvq2, &sm_mvq2_srv, nullptr, &sm_mvq2_uav)
+		&& MakeTex(device, sm_grid[0], sm_grid[1], DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_mv2, &sm_mv2_srv, nullptr, &sm_mv2_uav)
+		&& MakeTex(device, sm_grid[0], sm_grid[1], DXGI_FORMAT_R16G16_FLOAT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE, &sm_mv, &sm_mv_srv, nullptr, &sm_mv_uav);
+	if(!ok)
+	{
+		Log("Smooth motion: couldn't create its textures");
+		SmoothRelease();
+		return false;
+	}
+	sm_w = w;
+	sm_h = h;
+	Log("Smooth motion: ready for %dx%d (motion grid %dx%d)", w, h, sm_grid[0], sm_grid[1]);
+	return true;
+}
+
+static void SetCs(ID3D11DeviceContext *ctx, ID3D11Buffer *cb, const CsCB &c)
+{
+	D3D11_MAPPED_SUBRESOURCE m;
+	if(SUCCEEDED(ctx->Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
+	{
+		memcpy(m.pData, &c, sizeof(c));
+		ctx->Unmap(cb, 0);
+	}
+	ctx->CSSetConstantBuffers(0, 1, &cb);
+}
+
+bool Renderer::SmoothPush(AVFrame *frame, float sharpen)
+{
+	if(!frame)
+		return false;
+	std::lock_guard<std::recursive_mutex> gl(lock);
+	if(!SmoothPipeline() || !SmoothResources(frame->width & ~3, frame->height & ~3))
+		return false;
+	if(sm_hdr != hdr_out)
+	{
+		sm_hdr = hdr_out;   // frames encoded for a different output can't be mixed
+		sm_frames = 0;
+	}
+	sm_cur ^= 1;
+	int c = sm_cur, p = c ^ 1;
+	if(!DrawVideoTo(frame, sharpen, sm_rgb_rtv[c], sm_w, sm_h, false))
+		return false;
+	ID3D11RenderTargetView *nortv = nullptr;
+	context->OMSetRenderTargets(1, &nortv, nullptr);
+	ID3D11ShaderResourceView *nosrv[3] = {};
+	ID3D11UnorderedAccessView *nouav = nullptr;
+	int hw = sm_w / 2, hh = sm_h / 2, qw = hw / 2, qh = hh / 2;
+	CsCB cc = {};
+	// luma pyramid of the new frame
+	cc.a[0] = hw; cc.a[1] = hh;
+	SetCs(context, sm_cscb, cc);
+	context->CSSetShader(sm_down, nullptr, 0);
+	context->CSSetShaderResources(0, 1, &sm_rgb_srv[c]);
+	context->CSSetUnorderedAccessViews(0, 1, &sm_lh_uav[c], nullptr);
+	context->Dispatch((hw + 7) / 8, (hh + 7) / 8, 1);
+	context->CSSetUnorderedAccessViews(0, 1, &nouav, nullptr);
+	cc.a[0] = qw; cc.a[1] = qh;
+	SetCs(context, sm_cscb, cc);
+	context->CSSetShader(sm_down2, nullptr, 0);
+	context->CSSetShaderResources(0, 1, &sm_lh_srv[c]);
+	context->CSSetUnorderedAccessViews(0, 1, &sm_lq_uav[c], nullptr);
+	context->Dispatch((qw + 7) / 8, (qh + 7) / 8, 1);
+	context->CSSetUnorderedAccessViews(0, 1, &nouav, nullptr);
+	sm_frames++;
+	if(sm_frames >= 2)
+	{
+		// motion: coarse (quarter size), then refined (half size)
+		cc.a[0] = qw; cc.a[1] = qh; cc.b[0] = sm_cgrid[0]; cc.b[1] = sm_cgrid[1]; cc.c[0] = sm_cgrid[0]; cc.c[1] = sm_cgrid[1];
+		SetCs(context, sm_cscb, cc);
+		ID3D11ShaderResourceView *q[2] = { sm_lq_srv[p], sm_lq_srv[c] };
+		context->CSSetShader(sm_coarse, nullptr, 0);
+		context->CSSetShaderResources(0, 2, q);
+		context->CSSetUnorderedAccessViews(0, 1, &sm_mvq_uav, nullptr);
+		context->Dispatch(sm_cgrid[0], sm_cgrid[1], 1);
+		context->CSSetUnorderedAccessViews(0, 1, &nouav, nullptr);
+		Median(sm_mvq_srv, sm_mvq2_uav, sm_cgrid);
+		std::swap(sm_mvq, sm_mvq2); std::swap(sm_mvq_srv, sm_mvq2_srv); std::swap(sm_mvq_uav, sm_mvq2_uav);
+		cc.a[0] = hw; cc.a[1] = hh; cc.b[0] = sm_grid[0]; cc.b[1] = sm_grid[1];
+		SetCs(context, sm_cscb, cc);
+		ID3D11ShaderResourceView *h3[3] = { sm_lh_srv[p], sm_lh_srv[c], sm_mvq_srv };
+		context->CSSetShader(sm_fine, nullptr, 0);
+		context->CSSetSamplers(0, 1, &sampler);
+		context->CSSetShaderResources(0, 3, h3);
+		context->CSSetUnorderedAccessViews(0, 1, &sm_mv2_uav, nullptr);
+		context->Dispatch(sm_grid[0], sm_grid[1], 1);
+		context->CSSetUnorderedAccessViews(0, 1, &nouav, nullptr);
+		context->CSSetShaderResources(0, 3, nosrv);
+		Median(sm_mv2_srv, sm_mv_uav, sm_grid);
+	}
+	context->CSSetShaderResources(0, 3, nosrv);
+	context->CSSetShader(nullptr, nullptr, 0);
+	return sm_frames >= 2;
+}
+
+void Renderer::Median(ID3D11ShaderResourceView *src, ID3D11UnorderedAccessView *dst, const int *grid)
+{
+	CsCB cc = {};
+	cc.a[0] = grid[0]; cc.a[1] = grid[1];
+	SetCs(context, sm_cscb, cc);
+	ID3D11ShaderResourceView *nosrv[3] = {};
+	ID3D11UnorderedAccessView *nouav = nullptr;
+	context->CSSetShaderResources(0, 3, nosrv);
+	context->CSSetShader(sm_median, nullptr, 0);
+	context->CSSetShaderResources(0, 1, &src);
+	context->CSSetUnorderedAccessViews(0, 1, &dst, nullptr);
+	context->Dispatch((grid[0] + 7) / 8, (grid[1] + 7) / 8, 1);
+	context->CSSetUnorderedAccessViews(0, 1, &nouav, nullptr);
+	context->CSSetShaderResources(0, 1, nosrv);
+}
+
+bool Renderer::SmoothDrawTo(bool mid, ID3D11RenderTargetView *target, int tw, int th)
+{
+	std::lock_guard<std::recursive_mutex> gl(lock);
+	if(sm_frames < 1 || !sm_ps)
+		return false;
+	if(sm_frames < 2)
+		mid = false;
+	int c = sm_cur, p = c ^ 1;
+	double fw = sm_w, fh = sm_h;
+	double scale = std::min(tw / fw, th / fh);
+	double dw = std::round(fw * scale), dh = std::round(fh * scale);
+	double ox = std::floor((tw - dw) / 2), oy = std::floor((th - dh) / 2);
+	SmoothCB k = {};
+	k.frame_size[0] = (float)fw; k.frame_size[1] = (float)fh;
+	k.dst_origin[0] = (float)ox; k.dst_origin[1] = (float)oy;
+	k.dst_size[0] = (float)dw; k.dst_size[1] = (float)dh;
+	k.half_size[0] = (float)(sm_w / 2); k.half_size[1] = (float)(sm_h / 2);
+	k.grid[0] = sm_grid[0]; k.grid[1] = sm_grid[1];
+	k.mid = mid ? 1.0f : 0.0f;
+	D3D11_MAPPED_SUBRESOURCE m;
+	if(SUCCEEDED(context->Map(sm_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m)))
+	{
+		memcpy(m.pData, &k, sizeof(k));
+		context->Unmap(sm_cb, 0);
+	}
+	context->OMSetRenderTargets(1, &target, nullptr);
+	D3D11_VIEWPORT vp = { 0, 0, (float)tw, (float)th, 0, 1 };
+	context->RSSetViewports(1, &vp);
+	context->IASetInputLayout(nullptr);
+	context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+	context->VSSetShader(vs, nullptr, 0);
+	context->PSSetShader(sm_ps, nullptr, 0);
+	context->PSSetConstantBuffers(0, 1, &sm_cb);
+	ID3D11ShaderResourceView *srv[5] = { sm_rgb_srv[p], sm_rgb_srv[c], sm_lh_srv[p], sm_lh_srv[c], sm_mv_srv };
+	context->PSSetShaderResources(0, 5, srv);
+	context->PSSetSamplers(0, 1, &sampler);
+	context->RSSetState(raster);
+	context->OMSetBlendState(blend, nullptr, 0xffffffff);
+	context->Draw(3, 0);
+	ID3D11ShaderResourceView *none[5] = {};
+	context->PSSetShaderResources(0, 5, none);
+	return true;
+}
+
+bool Renderer::SmoothDraw(bool mid)
+{
+	return SmoothDrawTo(mid, rtv, width, height);
+}
+
+// test hook: the in-between (or current) frame at its own size as BGRA (SDR output only)
+bool Renderer::SmoothCapture(bool mid, std::vector<uint8_t> *bgra, int *w, int *h)
+{
+	std::lock_guard<std::recursive_mutex> gl(lock);
+	if(sm_frames < 2)
+		return false;
+	ID3D11Texture2D *t = nullptr, *st = nullptr, *t8 = nullptr;
+	ID3D11RenderTargetView *r = nullptr;
+	bool ok = MakeTex(device, sm_w, sm_h, DXGI_FORMAT_R10G10B10A2_UNORM, D3D11_BIND_RENDER_TARGET, &t, nullptr, &r, nullptr)
+		&& SmoothDrawTo(mid, r, sm_w, sm_h);
+	if(ok)
+	{
+		D3D11_TEXTURE2D_DESC td;
+		t->GetDesc(&td);
+		td.Usage = D3D11_USAGE_STAGING;
+		td.BindFlags = 0;
+		td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+		ok = SUCCEEDED(device->CreateTexture2D(&td, nullptr, &st));
+	}
+	if(ok)
+	{
+		context->CopyResource(st, t);
+		D3D11_MAPPED_SUBRESOURCE m;
+		ok = SUCCEEDED(context->Map(st, 0, D3D11_MAP_READ, 0, &m));
+		if(ok)
+		{
+			bgra->resize((size_t)sm_w * sm_h * 4);
+			for(int y = 0; y < sm_h; y++)
+			{
+				const uint32_t *src = (const uint32_t *)((uint8_t *)m.pData + (size_t)y * m.RowPitch);
+				uint8_t *d = bgra->data() + (size_t)y * sm_w * 4;
+				for(int x = 0; x < sm_w; x++)
+				{
+					uint32_t v = src[x];
+					d[x * 4 + 2] = (uint8_t)(((v & 1023) * 255 + 511) / 1023);
+					d[x * 4 + 1] = (uint8_t)((((v >> 10) & 1023) * 255 + 511) / 1023);
+					d[x * 4 + 0] = (uint8_t)((((v >> 20) & 1023) * 255 + 511) / 1023);
+					d[x * 4 + 3] = 255;
+				}
+			}
+			context->Unmap(st, 0);
+			*w = sm_w;
+			*h = sm_h;
+		}
+	}
+	(void)t8;
+	context->OMSetRenderTargets(1, &rtv, nullptr);
+	SAFE_RELEASE(st);
+	SAFE_RELEASE(r);
+	SAFE_RELEASE(t);
+	return ok;
 }
 
 } // namespace fp

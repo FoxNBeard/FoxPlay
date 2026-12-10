@@ -183,6 +183,19 @@ private:
 	HANDLE tick_timer = nullptr;
 	AVFrame *current = nullptr;       // frame on screen
 	double current_t = 0;
+public:
+	// smooth motion: an in-between frame is shown when a frame arrives, the real one half a frame later
+	int smooth_phase = 0;        // what RenderFrame shows: 1 = in-between frame, else the real frame
+	double smooth_due = 0;       // when to show the pending real frame (0 = none)
+	double smooth_iv = 0;        // average time between decoded frames (ms)
+	double smooth_last = 0;
+	bool smooth_was = false;
+	int smooth_gen = 0;          // generated frames this second (stats)
+	double smooth_fps = 0;
+	int RefreshHz();
+	bool SmoothActive();
+	void SmoothTestDump();
+private:
 	FrameTiming current_timing;
 	PendingPresent pending[8];
 	int pending_next = 0;

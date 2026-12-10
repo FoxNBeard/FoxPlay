@@ -203,6 +203,8 @@ void App::StartTestVideo(const char *path)
 	screen = Screen::Streaming;
 	last_mouse_move = NowMs() + 4000;   // show the control bar at start (screenshots)
 	GetSettings().show_stats = true;   // in memory only
+	if(TestEnv("FOXPLAY_TEST_SMOOTH"))
+		GetSettings().opts.smooth = true;   // in memory only
 	if(TestEnv("FOXPLAY_TEST_FULLSCREEN"))
 		SetFullscreen(true);
 	pstats.window_start = NowMs();
@@ -241,8 +243,10 @@ void App::StartTestVideo(const char *path)
 					continue;
 				pkt.assign(out, out + out_size);
 				pkt.resize(out_size + AV_INPUT_BUFFER_PADDING_SIZE, 0);
-				next += 1000.0 / 60.0;
+				next += 1000.0 / (TestEnv("FOXPLAY_TEST_FPS") ? atof(TestEnv("FOXPLAY_TEST_FPS")) : 60.0);
 				double wait = next - NowMs();
+				if(wait < -50)
+					next = NowMs();   // started late (decoder setup): don't burst to catch up
 				if(wait > 0)
 				{
 					LARGE_INTEGER due;
@@ -443,6 +447,8 @@ void App::Connect(const std::string &ip)
 		Log("Display %s: Windows HDR %s, SDR white %.0f nits, peak %.0f nits", di.name.c_str(), di.hdr ? "on" : "off",
 			di.sdr_white_nits, di.max_nits);
 		replay.Reset(s.replay_seconds);
+		renderer.SmoothReset();   // never blend with the previous session's last frame
+		smooth_iv = smooth_last = smooth_due = 0;
 		// per-game profile: whatever the PS5 reports as running right now
 		FoundHost h;
 		session_title.clear();
@@ -1104,13 +1110,59 @@ void App::PumpEvents()
 	}
 }
 
+int App::RefreshHz()
+{
+	const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
+	return m && m->refresh_rate > 0 ? (int)std::lround(m->refresh_rate) : 60;
+}
+
+// Smooth motion needs a screen that can show twice the stream's frame rate
+bool App::SmoothActive()
+{
+	if(!Opts().smooth)
+		return false;
+	double fps = smooth_iv > 0 ? 1000.0 / smooth_iv : (stream ? stream->Fps() : 60);
+	return RefreshHz() >= fps * 2 * 0.95;
+}
+
+// test hook: FOXPLAY_TEST_SMOOTH_DUMP=N saves the in-between frames N and N+1 (raw BGRA) to the scratch folder
+void App::SmoothTestDump()
+{
+	const char *n = TestEnv("FOXPLAY_TEST_SMOOTH_DUMP");
+	if(!n)
+		return;
+	static int count = 0;
+	count++;
+	int want = atoi(n);
+	if(count != want && count != want + 1)
+		return;
+	std::vector<uint8_t> px;
+	int w = 0, h = 0;
+	if(!renderer.SmoothCapture(!TestEnv("FOXPLAY_TEST_SMOOTH_REAL"), &px, &w, &h))
+		return;
+	char path[512];
+	snprintf(path, sizeof(path), "%s\\smooth_%d_%dx%d.bgra", TestEnv("FOXPLAY_TEST_SMOOTH_OUT"), count, w, h);
+	FILE *f = fopen(path, "wb");
+	if(f)
+	{
+		fwrite(px.data(), 1, px.size(), f);
+		fclose(f);
+		Log("Smooth test: saved in-between frame %d", count);
+	}
+}
+
 void App::RenderFrame(bool streaming_frame)
 {
 	const Settings &s = GetSettings();
 	bool streaming = screen == Screen::Streaming || InStreamSettings();
 	bool drew = false;
 	if(streaming && current)
-		drew = renderer.DrawVideo(current, Opts().sharpen);
+	{
+		if(SmoothActive() && renderer.SmoothHas())
+			drew = renderer.SmoothDraw(smooth_phase == 1);
+		else
+			drew = renderer.DrawVideo(current, Opts().sharpen);
+	}
 	if(!drew)
 	{
 		const Theme &t = CurrentTheme();
@@ -1215,6 +1267,8 @@ void App::RenderFrame(bool streaming_frame)
 		{
 			double secs = (now - pstats.window_start) / 1000.0;
 			pstats.fps = pstats.count / secs;
+			smooth_fps = smooth_gen / secs;
+			smooth_gen = 0;
 			pstats.latency_ms = pstats.count ? pstats.sum / pstats.count : 0;
 			pstats.latency_max = pstats.max;
 			pstats.direct_flip = renderer.FullscreenOptimized();
@@ -1344,7 +1398,36 @@ int App::Run()
 				current = f;
 				current_t = t;
 				current_timing = ft;
-				RenderFrame(true);
+				bool sm = SmoothActive();
+				if(sm != smooth_was)
+				{
+					renderer.SmoothReset();
+					smooth_due = 0;
+					smooth_was = sm;
+					Log("Smooth motion %s (screen %d Hz)", sm ? "on" : "off", RefreshHz());
+				}
+				double now = NowMs();
+				if(smooth_last > 0)
+				{
+					double iv = std::clamp(now - smooth_last, 4.0, 50.0);
+					smooth_iv = smooth_iv > 0 ? smooth_iv * 0.9 + iv * 0.1 : iv;
+				}
+				smooth_last = now;
+				if(sm && renderer.SmoothPush(current, Opts().sharpen) && smooth_iv > 0)
+				{
+					// in-between frame now, this frame half a frame later (a late previous one is simply skipped)
+					smooth_phase = 1;
+					RenderFrame(false);
+					smooth_gen++;
+					smooth_due = now + smooth_iv / 2;
+					SmoothTestDump();
+				}
+				else
+				{
+					smooth_phase = 2;
+					smooth_due = 0;
+					RenderFrame(true);
+				}
 				if(first_frame_ms == 0)
 					first_frame_ms = NowMs();
 				if(!hdr_reported && stream && NowMs() - first_frame_ms > 1500)
@@ -1356,8 +1439,17 @@ int App::Run()
 						Toast("The PS5 is sending SDR. For HDR, set PS5 Settings > Screen and Video > HDR to On.");
 				}
 			}
+			else if(smooth_due > 0 && NowMs() >= smooth_due)
+			{
+				smooth_due = 0;
+				smooth_phase = 2;
+				RenderFrame(true);   // the real frame, half a frame after its in-between frame
+			}
 			else if(!live)
+			{
+				smooth_phase = 2;
 				RenderFrame(false);   // menu / PIN dialog over the last frame
+			}
 		}
 		else
 		{

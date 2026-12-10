@@ -59,12 +59,38 @@ public:
 	bool LastDisplayed(uint32_t *present_id, double *vblank_ms);
 	bool FullscreenOptimized();          // is DXGI flipping us directly (no DWM copy)? best effort
 
+	// Smooth motion: SmoothPush() each decoded frame (true once two frames are in, i.e. an in-between
+	// frame can be made), then SmoothDraw(true) for the in-between frame and SmoothDraw(false) for the real one.
+	bool SmoothPush(AVFrame *frame, float sharpen);
+	bool SmoothDraw(bool mid);
+	bool SmoothHas() const { return sm_frames >= 1; }
+	void SmoothReset() { sm_frames = 0; }
+	bool SmoothCapture(bool mid, std::vector<uint8_t> *bgra, int *w, int *h);
+
 private:
 	bool DrawVideoTo(AVFrame *frame, float sharpen, ID3D11RenderTargetView *target, int tw, int th, bool sdr_capture);
 	bool CreateTarget();
 	bool CreatePipeline();
 	bool EnsureUiLayer();
 	void ReleaseUiLayer();
+	bool SmoothPipeline();
+	bool SmoothResources(int w, int h);
+	void SmoothRelease();
+	bool SmoothDrawTo(bool mid, ID3D11RenderTargetView *target, int tw, int th);
+	void Median(ID3D11ShaderResourceView *src, ID3D11UnorderedAccessView *dst, const int *grid);
+	ID3D11ComputeShader *sm_median = nullptr;
+	ID3D11Texture2D *sm_mvq2 = nullptr, *sm_mv2 = nullptr;
+	ID3D11ShaderResourceView *sm_mvq2_srv = nullptr, *sm_mv2_srv = nullptr;
+	ID3D11UnorderedAccessView *sm_mvq2_uav = nullptr, *sm_mv2_uav = nullptr;
+	ID3D11ComputeShader *sm_down = nullptr, *sm_down2 = nullptr, *sm_coarse = nullptr, *sm_fine = nullptr;
+	ID3D11PixelShader *sm_ps = nullptr;
+	ID3D11Buffer *sm_cb = nullptr, *sm_cscb = nullptr;
+	ID3D11Texture2D *sm_rgb[2] = {}, *sm_lh[2] = {}, *sm_lq[2] = {}, *sm_mvq = nullptr, *sm_mv = nullptr;
+	ID3D11RenderTargetView *sm_rgb_rtv[2] = {};
+	ID3D11ShaderResourceView *sm_rgb_srv[2] = {}, *sm_lh_srv[2] = {}, *sm_lq_srv[2] = {}, *sm_mvq_srv = nullptr, *sm_mv_srv = nullptr;
+	ID3D11UnorderedAccessView *sm_lh_uav[2] = {}, *sm_lq_uav[2] = {}, *sm_mvq_uav = nullptr, *sm_mv_uav = nullptr;
+	int sm_w = 0, sm_h = 0, sm_grid[2] = {}, sm_cgrid[2] = {}, sm_cur = 0, sm_frames = 0;
+	bool sm_hdr = false;
 
 	HWND hwnd = nullptr;
 	ID3D11Device *device = nullptr;

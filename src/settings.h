@@ -18,6 +18,7 @@ struct StreamOpts
 	bool hdr = true;                // Auto: HDR10 stream when Windows HDR is on for the game's screen
 	PresentMode present = PresentMode::LowestLatency;
 	float sharpen = 0.0f;           // 0 = off, 1 = strong (contrast-adaptive, luma only)
+	bool smooth = false;            // smooth motion: generated in-between frames (2x frame rate)
 	void Clamp();
 };
 

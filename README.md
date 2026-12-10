@@ -28,6 +28,7 @@
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.
 - **Controller status.** Battery level, USB/Bluetooth, and a light that flashes on every button press, on the home screen and while playing.
 - **Screenshots and clips.** F12 saves a full-quality screenshot (no menus on it). Turn on *Instant replay* and F10 saves the last 15, 30 or 60 seconds as an MP4, straight from the stream with no quality loss.
+- **Smooth motion.** Optional frame generation: FoxPlay creates in-between frames so a 30 fps stream looks like 60 fps (or 60 like 120). Costs about half a frame of delay; off by default.
 - **Game profiles.** Give a game its own picture and latency settings (e.g. lowest latency for shooters, best quality for story games). Pick the profile on the home screen (or in Settings) before you press Play.
 - **Live stats.** Press F1 to see frame rate, latency and dropped frames.
 - **Automatic updates.** FoxPlay tells you when a new version is out; one click downloads, checks and installs it, then FoxPlay restarts.

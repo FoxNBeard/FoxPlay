@@ -1111,6 +1111,18 @@ static void DrawSettings(App &app)
 			o.present = (PresentMode)p;
 			changed = true;
 		}
+		{
+			int hz = app.RefreshHz();
+			int need = o.fps * 2;
+			char sh[260];
+			if(hz >= need * 0.95)
+				snprintf(sh, sizeof(sh), "Adds generated in-between frames: %d fps looks like %d fps. Costs about %.0f ms extra delay; fast motion can show slight smearing at edges.",
+					o.fps, need, 500.0 / o.fps);
+			else
+				snprintf(sh, sizeof(sh), "Needs a screen running at %d Hz or more for %d fps (this one runs at %d Hz). Try 30 fps, or a faster refresh rate in Windows display settings.",
+					need, o.fps, hz);
+			changed |= Toggle("Smooth motion", &o.smooth, sh);
+		}
 		float ab = (float)s.audio_buffer_ms;
 		if(SliderRow("Audio buffer", "Lower = less audio delay; raise it if audio crackles", &ab, 10, 100, "%.0f ms", 5))
 		{
@@ -1256,6 +1268,8 @@ static void DrawSettings(App &app)
 	ImGui::Dummy(ImVec2(0, S(24)));
 	if(TestEnv("FOXPLAY_TEST_SCROLL_END"))
 		ImGui::SetScrollY(ImGui::GetScrollMaxY());   // test hook: screenshot the bottom of the settings
+	else if(TestEnv("FOXPLAY_TEST_SCROLL"))
+		ImGui::SetScrollY((float)atof(TestEnv("FOXPLAY_TEST_SCROLL")));   // test hook: a given scroll position
 	ImGui::EndChild();
 	(void)t;
 	if(changed)
@@ -1481,7 +1495,10 @@ static void DrawStats(App &app, float alpha)
 		snprintf(lines[n++], 160, "%dx%d @ %d  \xC2\xB7  %s", st->Width(), st->Height(), st->Fps(), dec->HwName());
 	else
 		snprintf(lines[n++], 160, "Test video  \xC2\xB7  %s", dec->HwName());
-	snprintf(lines[n++], 160, "Shown: %.1f fps", p.fps);
+	if(app.SmoothActive() && app.smooth_fps > 0.5)
+		snprintf(lines[n++], 160, "Shown: %.1f fps  \xC2\xB7  smooth motion +%.0f fps", p.fps, app.smooth_fps);
+	else
+		snprintf(lines[n++], 160, "Shown: %.1f fps", p.fps);
 	const LatencyStats &L = app.lstats;
 	int lat_line = n;
 	snprintf(lines[n++], 160, "Latency: %.1f ms  \xC2\xB7  p95 %.1f ms  (PS5 sends \xE2\x86\x92 on screen)", L.total, L.total_p95);
@@ -1632,6 +1649,7 @@ static void DrawMenu(App &app, float m)
 		mo.sharpen = sh / 100.0f;
 		changed = true;
 	}
+	changed |= Toggle("Smooth motion", &mo.smooth, app.RefreshHz() >= mo.fps * 2 * 0.95 ? nullptr : "Your screen's refresh rate is too low for this frame rate");
 	if(mgp)
 		ImGui::TextDisabled("Saved to the %s profile", mgp->name.c_str());
 	if(changed)

@@ -24,7 +24,7 @@ struct StreamOpts
 // Per-game settings, used automatically when that game is running on the PS5 at connect time
 struct GameProfile
 {
-	std::string title_id;           // e.g. "PPSA01234" (from the PS5's network announcement)
+	std::string title_id;           // id: a PS title id if the console reports one (PS4 does), else made up
 	std::string name;               // shown in the UI
 	StreamOpts opts;
 };
@@ -33,6 +33,7 @@ struct Settings
 {
 	StreamOpts opts;                // default stream settings (all games without a profile)
 	std::vector<GameProfile> profiles;
+	std::string active_profile;     // the profile Play uses (id), "" = default settings
 	GameProfile *FindProfile(const std::string &title_id);
 	const StreamOpts &For(const std::string &title_id);   // the profile's settings, or the defaults
 	// display

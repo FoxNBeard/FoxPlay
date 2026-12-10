@@ -68,6 +68,7 @@ bool App::Init()
 		gp.opts.bitrate_kbps = 80000;
 		gp.opts.present = PresentMode::VSync;
 		GetSettings().profiles.push_back(gp);
+		GetSettings().active_profile = gp.title_id;
 		if(!strcmp(TestEnv("FOXPLAY_TEST_PROFILE"), "save"))
 			GetSettings().Save();   // test hook: round-trip check (the test restores settings.json afterwards)
 	}
@@ -451,9 +452,12 @@ void App::Connect(const std::string &ip)
 			session_title = h.running_titleid;
 			session_game = h.running_app;
 		}
+		// the PS5 doesn't announce its game (a PS4 does): use the profile picked on the home screen
+		if(!GetSettings().FindProfile(session_title))
+			session_title = GetSettings().active_profile;
+		GameProfile *gp = GetSettings().FindProfile(session_title);
 		const StreamOpts &o = GetSettings().For(session_title);
-		Log("Running on the PS5: %s (%s)%s", session_game.empty() ? "-" : session_game.c_str(), session_title.empty() ? "-" : session_title.c_str(),
-			GetSettings().FindProfile(session_title) ? ", using its game profile" : "");
+		Log("Profile: %s", gp ? gp->name.c_str() : "default");
 		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, o, o.hdr && di.hdr, &err, &replay);
 		if(!ok)
 			stream.reset();

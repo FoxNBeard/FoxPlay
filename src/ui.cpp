@@ -765,7 +765,7 @@ static void DrawHome(App &app)
 	auto pads = app.gamepads.GetStatus();
 	if(pads.size() > 2)
 		pads.resize(2);
-	std::string title = found ? h.running_titleid : std::string();
+	std::string title = found && GetSettings().FindProfile(h.running_titleid) ? h.running_titleid : GetSettings().active_profile;
 	GameProfile *gp = GetSettings().FindProfile(title);
 	std::string chips[1] = { std::string(ICON_VIDEO) + "  " + (gp ? gp->name + " profile  \xC2\xB7  " : std::string()) +
 		ProfileSummary(GetSettings().For(title)) };
@@ -790,6 +790,35 @@ static void DrawHome(App &app)
 		dl->AddRectFilled(a2, b2, Col(ImVec4(1, 1, 1, t.dark ? 0.05f : 0.5f)), S(16));
 		dl->AddRect(a2, b2, Col(ImVec4(1, 1, 1, t.dark ? 0.10f : 0.7f)), S(16), 0, S(1));
 		dl->AddText(app.fonts.ui, S(13), Snap(ImVec2(a2.x + S(15), a2.y + (S(32) - ts.y) / 2)), Col(t.text_dim), chips[i].c_str());
+		if(i == 0 && !GetSettings().profiles.empty())
+		{
+			// click the chip to pick the game profile Play will use
+			ImGui::SetCursorScreenPos(a2);
+			if(ImGui::InvisibleButton("##profilechip", ImVec2(b2.x - a2.x, b2.y - a2.y)))
+				ImGui::OpenPopup("##profilepick");
+			if(ImGui::IsItemHovered())
+			{
+				ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+				dl->AddRect(a2, b2, Col(ImVec4(t.accent.x, t.accent.y, t.accent.z, 0.6f)), S(16), 0, S(1));
+			}
+			if(ImGui::BeginPopup("##profilepick"))
+			{
+				Settings &st = GetSettings();
+				ImGui::TextDisabled("Game profile for Play");
+				if(ImGui::Selectable("Default", st.active_profile.empty()))
+				{
+					st.active_profile.clear();
+					st.Save();
+				}
+				for(auto &p : st.profiles)
+					if(ImGui::Selectable((p.name + "##" + p.title_id).c_str(), st.active_profile == p.title_id))
+					{
+						st.active_profile = p.title_id;
+						st.Save();
+					}
+				ImGui::EndPopup();
+			}
+		}
 		x = b2.x + S(10);
 	}
 }
@@ -850,84 +879,84 @@ static void DrawSettings(App &app)
 		ImGui::PopStyleColor();
 	}
 
-	// ---- game profiles: which settings the Picture / Latency controls below edit
-	static std::string scope;   // "" = defaults for all games, else a profile's title id
-	static bool scope_init = false;
-	if(!scope_init)
-	{
-		scope_init = true;
-		if(TestEnv("FOXPLAY_TEST_SCOPE"))
-			scope = TestEnv("FOXPLAY_TEST_SCOPE");   // test hook: open the settings on a profile
-	}
+	// ---- game profiles. The PS5 doesn't say which game is running, so you pick the profile yourself
+	// (here or on the home screen); Play uses it and the Picture / Latency sections below edit it.
+	std::string &scope = s.active_profile;
 	if(!scope.empty() && !s.FindProfile(scope))
 		scope.clear();
-	std::string run_id, run_name;
-	if(app.stream)
-	{
-		run_id = app.session_title;
-		run_name = app.session_game;
-	}
-	else
-	{
-		FoundHost fh;
-		if(app.SelectedHost(&fh))
-		{
-			run_id = fh.running_titleid;
-			run_name = fh.running_app;
-		}
-	}
 	SectionTitle("Game profiles");
 	BeginCard("##profiles");
 	{
+		static char newname[64] = "";
+		static bool naming = false, focus_name = false;
 		GameProfile *cur = s.FindProfile(scope);
-		std::string label = cur ? cur->name : "All games (default)";
+		std::string label = cur ? cur->name : "Default";
 		ImGui::AlignTextToFramePadding();
-		ImGui::TextUnformatted("Settings for");
+		ImGui::TextUnformatted("Profile");
 		ImGui::SameLine(S(150));
 		ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
 		if(ImGui::BeginCombo("##scope", label.c_str()))
 		{
-			if(ImGui::Selectable("All games (default)", scope.empty()))
+			if(ImGui::Selectable("Default", scope.empty()))
+			{
 				scope.clear();
+				changed = true;
+			}
 			for(auto &gp : s.profiles)
 				if(ImGui::Selectable((gp.name + "##" + gp.title_id).c_str(), scope == gp.title_id))
+				{
 					scope = gp.title_id;
+					changed = true;
+				}
 			ImGui::EndCombo();
 		}
 		ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
 		if(cur)
-			ImGui::TextWrapped("Picture and latency settings below are used automatically whenever %s is running when you connect. Everything else is shared.", cur->name.c_str());
-		else if(s.profiles.empty())
-			ImGui::TextWrapped("Give a game its own picture and latency settings, e.g. lowest latency for shooters and the best quality for story games. They switch automatically when you connect.");
+			ImGui::TextWrapped("Play uses the %s profile. The Picture and Latency settings below belong to it; everything else is shared.", cur->name.c_str());
 		else
-			ImGui::TextWrapped("Used for every game without its own profile.");
+			ImGui::TextWrapped("Make a profile per game, e.g. lowest latency for shooters and the best quality for story games. Pick it here or on the home screen before you press Play.");
 		ImGui::PopStyleColor();
-		if(!run_id.empty() && !s.FindProfile(run_id))
+		if(naming)
 		{
-			std::string b = "Create a profile for " + (run_name.empty() ? run_id : run_name);
-			if(ImGui::Button(b.c_str()))
+			ImGui::SetNextItemWidth(S(260));
+			if(focus_name)
+			{
+				ImGui::SetKeyboardFocusHere();
+				focus_name = false;
+			}
+			bool enter = ImGui::InputTextWithHint("##newname", "Game name", newname, sizeof(newname), ImGuiInputTextFlags_EnterReturnsTrue);
+			ImGui::SameLine();
+			bool ok = newname[0] && (enter || ImGui::Button("Create"));
+			if(ok)
 			{
 				GameProfile np;
-				np.title_id = run_id;
-				np.name = run_name.empty() ? run_id : run_name;
-				np.opts = s.opts;
+				np.title_id = "profile-" + std::to_string((long long)time(nullptr)) + "-" + std::to_string(s.profiles.size());
+				np.name = newname;
+				np.opts = cur ? cur->opts : s.opts;   // start from what's selected now
 				s.profiles.push_back(np);
-				scope = run_id;
+				scope = np.title_id;
+				newname[0] = 0;
+				naming = false;
 				changed = true;
 			}
+			ImGui::SameLine();
+			if(ImGui::Button("Cancel"))
+				naming = false;
 		}
-		else if(run_id.empty() && s.profiles.empty())
-			ImGui::TextDisabled("Start a game on your PS5 to create its profile.");
-		if(cur)
+		else
 		{
-			if(!run_id.empty() && !s.FindProfile(run_id))
-				ImGui::SameLine();
-			if(ImGui::Button("Delete this profile"))
+			if(ImGui::Button("New profile"))
+				naming = focus_name = true;
+			if(cur)
 			{
-				std::string id = scope;
-				s.profiles.erase(std::remove_if(s.profiles.begin(), s.profiles.end(), [&](const GameProfile &g) { return g.title_id == id; }), s.profiles.end());
-				scope.clear();
-				changed = true;
+				ImGui::SameLine();
+				if(ImGui::Button("Delete this profile"))
+				{
+					std::string id = scope;
+					s.profiles.erase(std::remove_if(s.profiles.begin(), s.profiles.end(), [&](const GameProfile &g) { return g.title_id == id; }), s.profiles.end());
+					scope.clear();
+					changed = true;
+				}
 			}
 		}
 	}

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(FoxPlay VERSION 0.9.0 LANGUAGES C CXX)
+project(FoxPlay VERSION 0.9.1 LANGUAGES C CXX)
 # privacy: source paths (e.g. from __FILE__ in log/assert macros) become relative, so no build-PC folders ship
 add_compile_options("-ffile-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=" "-fmacro-prefix-map=${CMAKE_CURRENT_SOURCE_DIR}/=")
 

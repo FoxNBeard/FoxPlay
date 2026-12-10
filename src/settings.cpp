@@ -105,6 +105,7 @@ void Settings::Load()
 	Get(j, "selected_console", selected_console);
 	Get(j, "auto_update", auto_update);
 	Get(j, "replay_seconds", replay_seconds);
+	Get(j, "active_profile", active_profile);
 	audio_buffer_ms = std::clamp(audio_buffer_ms, 10, 200);
 	rumble_strength = std::clamp(rumble_strength, 0.0f, 2.0f);
 	if(replay_seconds != 0 && replay_seconds != 15 && replay_seconds != 30 && replay_seconds != 60)
@@ -117,7 +118,7 @@ void Settings::Save() const
 		{"fullscreen", fullscreen},
 		{"show_stats", show_stats}, {"audio_buffer_ms", audio_buffer_ms},
 		{"dualsense_features", dualsense_features}, {"rumble_strength", rumble_strength},
-		{"selected_console", selected_console}, {"auto_update", auto_update}, {"replay_seconds", replay_seconds},
+		{"selected_console", selected_console}, {"auto_update", auto_update}, {"replay_seconds", replay_seconds}, {"active_profile", active_profile},
 	};
 	WriteOpts(j, opts);
 	json pa = json::array();

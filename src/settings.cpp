@@ -28,6 +28,55 @@ template<typename T> static void Get(const json &j, const char *k, T &v)
 	}
 }
 
+void StreamOpts::Clamp()
+{
+	resolution = resolution == 720 ? 720 : 1080;
+	fps = fps == 30 ? 30 : 60;
+	bitrate_kbps = std::clamp(bitrate_kbps, 2000, 100000);
+	sharpen = std::clamp(sharpen, 0.0f, 1.0f);
+}
+
+static void ReadOpts(const json &j, StreamOpts &o)
+{
+	Get(j, "resolution", o.resolution);
+	Get(j, "fps", o.fps);
+	Get(j, "bitrate_kbps", o.bitrate_kbps);
+	Get(j, "h265", o.h265);
+	Get(j, "hdr", o.hdr);
+	int pm = (int)o.present;
+	Get(j, "present_mode", pm);
+	o.present = pm == 1 ? PresentMode::VSync : PresentMode::LowestLatency;
+	Get(j, "sharpen", o.sharpen);
+	o.Clamp();
+}
+
+static void WriteOpts(json &j, const StreamOpts &o)
+{
+	j["resolution"] = o.resolution;
+	j["fps"] = o.fps;
+	j["bitrate_kbps"] = o.bitrate_kbps;
+	j["h265"] = o.h265;
+	j["hdr"] = o.hdr;
+	j["present_mode"] = (int)o.present;
+	j["sharpen"] = o.sharpen;
+}
+
+GameProfile *Settings::FindProfile(const std::string &title_id)
+{
+	if(title_id.empty())
+		return nullptr;
+	for(auto &p : profiles)
+		if(p.title_id == title_id)
+			return &p;
+	return nullptr;
+}
+
+const StreamOpts &Settings::For(const std::string &title_id)
+{
+	GameProfile *p = FindProfile(title_id);
+	return p ? p->opts : opts;
+}
+
 void Settings::Load()
 {
 	std::ifstream f{std::filesystem::path(SettingsPath())};
@@ -35,15 +84,19 @@ void Settings::Load()
 		return;
 	json j;
 	try { f >> j; } catch(...) { Log("settings.json is not valid JSON, using defaults"); return; }
-	Get(j, "resolution", resolution);
-	Get(j, "fps", fps);
-	Get(j, "bitrate_kbps", bitrate_kbps);
-	Get(j, "h265", h265);
-	Get(j, "hdr", hdr);
-	int pm = (int)present;
-	Get(j, "present_mode", pm);
-	present = pm == 1 ? PresentMode::VSync : PresentMode::LowestLatency;
-	Get(j, "sharpen", sharpen);
+	ReadOpts(j, opts);
+	profiles.clear();
+	if(j.contains("game_profiles") && j["game_profiles"].is_array())
+		for(auto &pj : j["game_profiles"])
+		{
+			GameProfile p;
+			p.opts = opts;
+			Get(pj, "title_id", p.title_id);
+			Get(pj, "name", p.name);
+			ReadOpts(pj, p.opts);
+			if(!p.title_id.empty() && !FindProfile(p.title_id))
+				profiles.push_back(p);
+		}
 	Get(j, "fullscreen", fullscreen);
 	Get(j, "show_stats", show_stats);
 	Get(j, "audio_buffer_ms", audio_buffer_ms);
@@ -52,10 +105,6 @@ void Settings::Load()
 	Get(j, "selected_console", selected_console);
 	Get(j, "auto_update", auto_update);
 	Get(j, "replay_seconds", replay_seconds);
-	resolution = resolution == 720 ? 720 : 1080;
-	fps = fps == 30 ? 30 : 60;
-	bitrate_kbps = std::clamp(bitrate_kbps, 2000, 100000);
-	sharpen = std::clamp(sharpen, 0.0f, 1.0f);
 	audio_buffer_ms = std::clamp(audio_buffer_ms, 10, 200);
 	rumble_strength = std::clamp(rumble_strength, 0.0f, 2.0f);
 	if(replay_seconds != 0 && replay_seconds != 15 && replay_seconds != 30 && replay_seconds != 60)
@@ -65,12 +114,20 @@ void Settings::Load()
 void Settings::Save() const
 {
 	json j = {
-		{"resolution", resolution}, {"fps", fps}, {"bitrate_kbps", bitrate_kbps}, {"h265", h265}, {"hdr", hdr},
-		{"present_mode", (int)present}, {"sharpen", sharpen}, {"fullscreen", fullscreen},
+		{"fullscreen", fullscreen},
 		{"show_stats", show_stats}, {"audio_buffer_ms", audio_buffer_ms},
 		{"dualsense_features", dualsense_features}, {"rumble_strength", rumble_strength},
 		{"selected_console", selected_console}, {"auto_update", auto_update}, {"replay_seconds", replay_seconds},
 	};
+	WriteOpts(j, opts);
+	json pa = json::array();
+	for(auto &p : profiles)
+	{
+		json pj = { {"title_id", p.title_id}, {"name", p.name} };
+		WriteOpts(pj, p.opts);
+		pa.push_back(pj);
+	}
+	j["game_profiles"] = pa;
 	std::wstring tmp = SettingsPath() + L".tmp";
 	{
 		std::ofstream f(std::filesystem::path(tmp), std::ios::trunc);

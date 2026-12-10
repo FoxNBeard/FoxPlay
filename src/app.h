@@ -12,6 +12,7 @@
 #include <chiaki/regist.h>
 #include "psn.h"
 #include "updater.h"
+#include "settings.h"
 #include "capture.h"
 #include <imgui.h>
 
@@ -115,6 +116,9 @@ public:
 	Discovery discovery;
 	Gamepads gamepads;
 	Updater updater;
+	// game profile in use for this session (title id + name as the PS5 reported them at connect time)
+	std::string session_title, session_game;
+	const StreamOpts &Opts() { return GetSettings().For(stream ? session_title : std::string()); }
 	Replay replay;
 	void Screenshot();
 	void SaveClip();

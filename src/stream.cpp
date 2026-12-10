@@ -16,15 +16,15 @@ namespace fp {
 
 Stream::~Stream() { Destroy(); }
 
-bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *a, HANDLE frame_event, bool want_hdr, std::string *error,
-	Replay *rp)
+bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *a, HANDLE frame_event, const StreamOpts &o,
+	bool want_hdr, std::string *error, Replay *rp)
 {
 	replay = rp;
 	const Settings &s = GetSettings();
 	audio = a;
 	host = ip;
 	rumble_mult = s.rumble_strength;
-	h265 = s.h265;
+	h265 = o.h265;
 	bool ps5 = chiaki_target_is_ps5((ChiakiTarget)c.target);
 	if(!ps5)
 		h265 = false;   // PS4 only streams H.264
@@ -42,9 +42,9 @@ bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, 
 	memcpy(info.regist_key, c.regist_key, sizeof(info.regist_key));
 	memcpy(info.morning, c.rp_key, sizeof(info.morning));
 	chiaki_connect_video_profile_preset(&info.video_profile,
-		s.resolution == 720 ? CHIAKI_VIDEO_RESOLUTION_PRESET_720p : CHIAKI_VIDEO_RESOLUTION_PRESET_1080p,
-		s.fps == 30 ? CHIAKI_VIDEO_FPS_PRESET_30 : CHIAKI_VIDEO_FPS_PRESET_60);
-	info.video_profile.bitrate = (unsigned)s.bitrate_kbps;
+		o.resolution == 720 ? CHIAKI_VIDEO_RESOLUTION_PRESET_720p : CHIAKI_VIDEO_RESOLUTION_PRESET_1080p,
+		o.fps == 30 ? CHIAKI_VIDEO_FPS_PRESET_30 : CHIAKI_VIDEO_FPS_PRESET_60);
+	info.video_profile.bitrate = (unsigned)o.bitrate_kbps;
 	info.video_profile.codec = hdr ? CHIAKI_CODEC_H265_HDR : h265 ? CHIAKI_CODEC_H265 : CHIAKI_CODEC_H264;
 	info.video_profile_auto_downgrade = true;
 	info.enable_keyboard = false;
@@ -104,7 +104,7 @@ bool Stream::Start(const Console &c, const std::string &ip, Renderer *renderer, 
 		return false;
 	}
 	started = true;
-	Log("Connecting to %s: %dx%d@%d, %d kbps, %s", host.c_str(), width, height, fps, s.bitrate_kbps, hdr ? "H.265 HDR10" : h265 ? "H.265" : "H.264");
+	Log("Connecting to %s: %dx%d@%d, %d kbps, %s", host.c_str(), width, height, fps, o.bitrate_kbps, hdr ? "H.265 HDR10" : h265 ? "H.265" : "H.264");
 	return true;
 }
 

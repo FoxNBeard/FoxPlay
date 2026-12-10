@@ -57,6 +57,20 @@ bool App::Init()
 	test_instance = TestEnv("FOXPLAY_TEST_VIDEO") || TestEnv("FOXPLAY_SCREEN");
 	if(!test_instance)
 		updater.CleanOldDownloads();
+	if(TestEnv("FOXPLAY_TEST_PROFILE"))
+	{
+		// test hook: an in-memory game profile for the made-up console's game (never saved)
+		GameProfile gp;
+		gp.title_id = "PPSA01325";
+		gp.name = "Astro Bot";
+		gp.opts = GetSettings().opts;
+		gp.opts.fps = 60;
+		gp.opts.bitrate_kbps = 80000;
+		gp.opts.present = PresentMode::VSync;
+		GetSettings().profiles.push_back(gp);
+		if(!strcmp(TestEnv("FOXPLAY_TEST_PROFILE"), "save"))
+			GetSettings().Save();   // test hook: round-trip check (the test restores settings.json afterwards)
+	}
 	if(const char *te = TestEnv("FOXPLAY_TEST_ENDED"))
 	{
 		// test hook: pretend a session just ended unexpectedly (1 = PS5 closed it, 2 = connection lost, ...)
@@ -343,6 +357,8 @@ bool App::SelectedHost(FoundHost *out)
 	if(c && TestEnv("FOXPLAY_TEST_CONSOLE"))
 	{
 		out->mac = c->mac; out->ip = "192.0.2.10"; out->name = "PS5";
+		out->running_titleid = "PPSA01325";
+		out->running_app = "Astro Bot";
 		out->state = !strcmp(TestEnv("FOXPLAY_TEST_CONSOLE"), "rest") ? HostState::Standby : HostState::Ready;
 		return true;
 	}
@@ -426,7 +442,19 @@ void App::Connect(const std::string &ip)
 		Log("Display %s: Windows HDR %s, SDR white %.0f nits, peak %.0f nits", di.name.c_str(), di.hdr ? "on" : "off",
 			di.sdr_white_nits, di.max_nits);
 		replay.Reset(s.replay_seconds);
-		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, s.hdr && di.hdr, &err, &replay);
+		// per-game profile: whatever the PS5 reports as running right now
+		FoundHost h;
+		session_title.clear();
+		session_game.clear();
+		if(discovery.Find(c->mac, &h))
+		{
+			session_title = h.running_titleid;
+			session_game = h.running_app;
+		}
+		const StreamOpts &o = GetSettings().For(session_title);
+		Log("Running on the PS5: %s (%s)%s", session_game.empty() ? "-" : session_game.c_str(), session_title.empty() ? "-" : session_title.c_str(),
+			GetSettings().FindProfile(session_title) ? ", using its game profile" : "");
+		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, o, o.hdr && di.hdr, &err, &replay);
 		if(!ok)
 			stream.reset();
 	}
@@ -546,7 +574,7 @@ void App::LogLatencyReport()
 	float p50 = pct(50), p95 = pct(95), p99 = pct(99);
 	Log("Latency report (%llu frames, %s): PS5 send -> on screen median %.1f ms, p95 %.1f, p99 %.1f | "
 		"avg network %.1f, arrive %.1f, decode %.2f, wait %.2f, display %s",
-		(unsigned long long)L.ss_n, GetSettings().present == PresentMode::LowestLatency ? "lowest latency" : "vsync",
+		(unsigned long long)L.ss_n, Opts().present == PresentMode::LowestLatency ? "lowest latency" : "vsync",
 		p50, p95, p99, L.ss_net / n, L.ss_arrive / n, L.ss_decode / n, L.ss_wait / n,
 		L.ss_nd ? (std::to_string(L.ss_display / (double)L.ss_nd).substr(0, 4) + " ms").c_str() : "unknown (composed)");
 	lstats = LatencyStats();
@@ -1078,7 +1106,7 @@ void App::RenderFrame(bool streaming_frame)
 	bool streaming = screen == Screen::Streaming || InStreamSettings();
 	bool drew = false;
 	if(streaming && current)
-		drew = renderer.DrawVideo(current, s.sharpen);
+		drew = renderer.DrawVideo(current, Opts().sharpen);
 	if(!drew)
 	{
 		const Theme &t = CurrentTheme();
@@ -1138,7 +1166,7 @@ void App::RenderFrame(bool streaming_frame)
 	}
 	gamepads.EndFrame();
 
-	bool vsync = !streaming || menu_open || pin_request || s.present == PresentMode::VSync;
+	bool vsync = !streaming || menu_open || pin_request || Opts().present == PresentMode::VSync;
 	double t_present = NowMs();
 	renderer.Present(vsync);
 	if(streaming_frame)

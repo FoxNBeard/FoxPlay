@@ -108,6 +108,7 @@ void Discovery::Callback(ChiakiDiscoveryHost *list, size_t count, void *user)
 		f.ip = h->host_addr ? h->host_addr : "";
 		f.name = h->host_name ? h->host_name : "";
 		f.running_app = h->running_app_name ? h->running_app_name : "";
+		f.running_titleid = h->running_app_titleid ? h->running_app_titleid : "";
 		f.state = h->state == CHIAKI_DISCOVERY_HOST_STATE_READY ? HostState::Ready
 			: h->state == CHIAKI_DISCOVERY_HOST_STATE_STANDBY ? HostState::Standby : HostState::Unknown;
 		f.ps5 = chiaki_discovery_host_is_ps5(h);

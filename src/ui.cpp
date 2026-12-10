@@ -417,9 +417,8 @@ static const char *StateText(HostState s)
 	}
 }
 
-static std::string ProfileSummary()
+static std::string ProfileSummary(const StreamOpts &s)
 {
-	const Settings &s = GetSettings();
 	char b[160];
 	snprintf(b, sizeof(b), "%dp  \xC2\xB7  %d fps  \xC2\xB7  %s%s  \xC2\xB7  %d Mbps  \xC2\xB7  %s", s.resolution, s.fps,
 		s.h265 ? "H.265" : "H.264", s.h265 && s.hdr ? " (HDR auto)" : "", s.bitrate_kbps / 1000,
@@ -766,7 +765,10 @@ static void DrawHome(App &app)
 	auto pads = app.gamepads.GetStatus();
 	if(pads.size() > 2)
 		pads.resize(2);
-	std::string chips[1] = { std::string(ICON_VIDEO) + "  " + ProfileSummary() };
+	std::string title = found ? h.running_titleid : std::string();
+	GameProfile *gp = GetSettings().FindProfile(title);
+	std::string chips[1] = { std::string(ICON_VIDEO) + "  " + (gp ? gp->name + " profile  \xC2\xB7  " : std::string()) +
+		ProfileSummary(GetSettings().For(title)) };
 	int n = 1;
 	float total = 0;
 	if(pads.empty())
@@ -848,28 +850,114 @@ static void DrawSettings(App &app)
 		ImGui::PopStyleColor();
 	}
 
-	SectionTitle("Picture");
+	// ---- game profiles: which settings the Picture / Latency controls below edit
+	static std::string scope;   // "" = defaults for all games, else a profile's title id
+	static bool scope_init = false;
+	if(!scope_init)
+	{
+		scope_init = true;
+		if(TestEnv("FOXPLAY_TEST_SCOPE"))
+			scope = TestEnv("FOXPLAY_TEST_SCOPE");   // test hook: open the settings on a profile
+	}
+	if(!scope.empty() && !s.FindProfile(scope))
+		scope.clear();
+	std::string run_id, run_name;
+	if(app.stream)
+	{
+		run_id = app.session_title;
+		run_name = app.session_game;
+	}
+	else
+	{
+		FoundHost fh;
+		if(app.SelectedHost(&fh))
+		{
+			run_id = fh.running_titleid;
+			run_name = fh.running_app;
+		}
+	}
+	SectionTitle("Game profiles");
+	BeginCard("##profiles");
+	{
+		GameProfile *cur = s.FindProfile(scope);
+		std::string label = cur ? cur->name : "All games (default)";
+		ImGui::AlignTextToFramePadding();
+		ImGui::TextUnformatted("Settings for");
+		ImGui::SameLine(S(150));
+		ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+		if(ImGui::BeginCombo("##scope", label.c_str()))
+		{
+			if(ImGui::Selectable("All games (default)", scope.empty()))
+				scope.clear();
+			for(auto &gp : s.profiles)
+				if(ImGui::Selectable((gp.name + "##" + gp.title_id).c_str(), scope == gp.title_id))
+					scope = gp.title_id;
+			ImGui::EndCombo();
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
+		if(cur)
+			ImGui::TextWrapped("Picture and latency settings below are used automatically whenever %s is running when you connect. Everything else is shared.", cur->name.c_str());
+		else if(s.profiles.empty())
+			ImGui::TextWrapped("Give a game its own picture and latency settings, e.g. lowest latency for shooters and the best quality for story games. They switch automatically when you connect.");
+		else
+			ImGui::TextWrapped("Used for every game without its own profile.");
+		ImGui::PopStyleColor();
+		if(!run_id.empty() && !s.FindProfile(run_id))
+		{
+			std::string b = "Create a profile for " + (run_name.empty() ? run_id : run_name);
+			if(ImGui::Button(b.c_str()))
+			{
+				GameProfile np;
+				np.title_id = run_id;
+				np.name = run_name.empty() ? run_id : run_name;
+				np.opts = s.opts;
+				s.profiles.push_back(np);
+				scope = run_id;
+				changed = true;
+			}
+		}
+		else if(run_id.empty() && s.profiles.empty())
+			ImGui::TextDisabled("Start a game on your PS5 to create its profile.");
+		if(cur)
+		{
+			if(!run_id.empty() && !s.FindProfile(run_id))
+				ImGui::SameLine();
+			if(ImGui::Button("Delete this profile"))
+			{
+				std::string id = scope;
+				s.profiles.erase(std::remove_if(s.profiles.begin(), s.profiles.end(), [&](const GameProfile &g) { return g.title_id == id; }), s.profiles.end());
+				scope.clear();
+				changed = true;
+			}
+		}
+	}
+	EndCard();
+	GameProfile *edit_gp = s.FindProfile(scope);
+	StreamOpts &o = edit_gp ? edit_gp->opts : s.opts;
+	std::string suffix = edit_gp ? "  \xC2\xB7  " + edit_gp->name : "";
+
+	SectionTitle(("Picture" + suffix).c_str());
 	BeginCard("##picture");
 	{
 		static const char *res[] = { "1080p", "720p" };
-		int r = s.resolution == 720 ? 1 : 0;
+		int r = o.resolution == 720 ? 1 : 0;
 		if(Segmented("Resolution", &r, res, 2, "1080p matches your screen pixel for pixel"))
 		{
-			s.resolution = r ? 720 : 1080;
+			o.resolution = r ? 720 : 1080;
 			changed = true;
 		}
 		static const char *fps[] = { "60 fps", "30 fps" };
-		int f = s.fps == 30 ? 1 : 0;
+		int f = o.fps == 30 ? 1 : 0;
 		if(Segmented("Frame rate", &f, fps, 2))
 		{
-			s.fps = f ? 30 : 60;
+			o.fps = f ? 30 : 60;
 			changed = true;
 		}
 		static const char *codec[] = { "H.265", "H.264" };
-		int c = s.h265 ? 0 : 1;
+		int c = o.h265 ? 0 : 1;
 		if(Segmented("Video codec", &c, codec, 2, "H.265 gives a sharper picture at the same bitrate"))
 		{
-			s.h265 = c == 0;
+			o.h265 = c == 0;
 			changed = true;
 		}
 		static DisplayInfo di;
@@ -880,41 +968,41 @@ static void DrawSettings(App &app)
 			di_at = NowMs();
 		}
 		static const char *hdr[] = { "Auto", "Off" };
-		int hv = s.hdr ? 0 : 1;
-		std::string hdr_help = !s.h265 ? "HDR needs the H.265 codec"
+		int hv = o.hdr ? 0 : 1;
+		std::string hdr_help = !o.h265 ? "HDR needs the H.265 codec"
 			: di.hdr ? "Windows HDR is on for this screen: HDR games stream in HDR10"
 			: "Windows HDR is off for this screen, so games stream in SDR";
 		if(Segmented("HDR", &hv, hdr, 2, hdr_help.c_str()))
 		{
-			s.hdr = hv == 0;
+			o.hdr = hv == 0;
 			changed = true;
 		}
-		float mbps = s.bitrate_kbps / 1000.0f;
+		float mbps = o.bitrate_kbps / 1000.0f;
 		if(SliderRow("Bitrate", "Higher = fewer compression artefacts. Wired network: 40 to 60 Mbps.", &mbps, 5, 100, "%.0f Mbps", 5))
 		{
-			s.bitrate_kbps = (int)std::round(mbps) * 1000;
+			o.bitrate_kbps = (int)std::round(mbps) * 1000;
 			changed = true;
 		}
-		float sh = s.sharpen * 100;
+		float sh = o.sharpen * 100;
 		if(SliderRow("Sharpening", "0% shows the stream exactly as sent. Adaptive, no halos.", &sh, 0, 100, sh < 0.5f ? "Off" : "%.0f%%", 5))
 		{
-			s.sharpen = sh / 100.0f;
+			o.sharpen = sh / 100.0f;
 			changed = true;
 		}
 	}
 	EndCard();
 
-	SectionTitle("Latency");
+	SectionTitle(("Latency" + suffix).c_str());
 	BeginCard("##latency");
 	{
 		static const char *pm[] = { "Lowest latency", "VSync" };
-		int p = (int)s.present;
+		int p = (int)o.present;
 		const char *help = app.renderer.TearingSupported()
 			? "Lowest latency shows each frame the moment it's decoded (may tear without G-Sync/FreeSync)"
 			: "Tearing isn't supported on this display path; both modes behave like VSync";
 		if(Segmented("Frame presentation", &p, pm, 2, help))
 		{
-			s.present = (PresentMode)p;
+			o.present = (PresentMode)p;
 			changed = true;
 		}
 		float ab = (float)s.audio_buffer_ms;
@@ -950,7 +1038,7 @@ static void DrawSettings(App &app)
 		char hint[160];
 		int secs_for_hint = ri == 0 ? 30 : s.replay_seconds;
 		snprintf(hint, sizeof(hint), "Keeps the last moments of the stream so F10 can save them as a clip (about %d MB of memory at your bitrate)",
-			(int)((double)secs_for_hint * s.bitrate_kbps / 8.0 / 1024.0));
+			(int)((double)secs_for_hint * s.opts.bitrate_kbps / 8.0 / 1024.0));
 		if(Segmented("Instant replay", &ri, rp, 4, hint))
 		{
 			static const int v[] = { 0, 15, 30, 60 };
@@ -1304,7 +1392,7 @@ static void DrawStats(App &app, float alpha)
 		app.renderer.HdrOutput() ? (app.renderer.LastFrameHdr() ? "HDR10 passthrough (PQ, BT.2020)" : "SDR content in HDR output")
 		: (app.renderer.LastFrameHdr() ? "HDR stream tone-mapped to SDR" : "SDR (BT.709)"));
 	snprintf(lines[n++], 160, "Present: %s  \xC2\xB7  %s",
-		GetSettings().present == PresentMode::LowestLatency ? "lowest latency" : "vsync",
+		app.Opts().present == PresentMode::LowestLatency ? "lowest latency" : "vsync",
 		p.direct_flip ? "direct flip" : "composed (+1 frame)");
 	ImDrawList *dl = ImGui::GetForegroundDrawList();
 	// latency breakdown: segment colours + labels
@@ -1423,19 +1511,23 @@ static void DrawMenu(App &app, float m)
 	ImGui::Dummy(ImVec2(0, S(2)));
 	bool changed = false;
 	changed |= Toggle("Stats overlay (F1)", &s.show_stats);
+	GameProfile *mgp = s.FindProfile(app.session_title);
+	StreamOpts &mo = mgp ? mgp->opts : s.opts;
 	static const char *pm[] = { "Lowest latency", "VSync" };
-	int p = (int)s.present;
+	int p = (int)mo.present;
 	if(Segmented("Presentation", &p, pm, 2))
 	{
-		s.present = (PresentMode)p;
+		mo.present = (PresentMode)p;
 		changed = true;
 	}
-	float sh = s.sharpen * 100;
+	float sh = mo.sharpen * 100;
 	if(SliderRow("Sharpening", nullptr, &sh, 0, 100, sh < 0.5f ? "Off" : "%.0f%%", 5))
 	{
-		s.sharpen = sh / 100.0f;
+		mo.sharpen = sh / 100.0f;
 		changed = true;
 	}
+	if(mgp)
+		ImGui::TextDisabled("Saved to the %s profile", mgp->name.c_str());
 	if(changed)
 		s.Save();
 	ImGui::Dummy(ImVec2(0, S(4)));

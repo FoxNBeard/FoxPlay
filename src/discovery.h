@@ -17,6 +17,7 @@ struct FoundHost
 	std::string ip;
 	std::string name;
 	std::string running_app;
+	std::string running_titleid;   // e.g. "PPSA01234" (empty on the home screen)
 	HostState state = HostState::Unknown;
 	bool ps5 = true;
 	int target = 0;         // ChiakiTarget from system version

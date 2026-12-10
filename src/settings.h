@@ -2,22 +2,40 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 namespace fp {
 
 enum class PresentMode { LowestLatency = 0, VSync = 1 };
 
-struct Settings
+// The settings a game profile can change: everything about the picture and how it's shown
+struct StreamOpts
 {
-	// stream
 	int resolution = 1080;          // 1080 or 720
 	int fps = 60;                   // 60 or 30
 	int bitrate_kbps = 60000;
 	bool h265 = true;               // HEVC: better quality per bit than H.264
 	bool hdr = true;                // Auto: HDR10 stream when Windows HDR is on for the game's screen
-	// display
 	PresentMode present = PresentMode::LowestLatency;
 	float sharpen = 0.0f;           // 0 = off, 1 = strong (contrast-adaptive, luma only)
+	void Clamp();
+};
+
+// Per-game settings, used automatically when that game is running on the PS5 at connect time
+struct GameProfile
+{
+	std::string title_id;           // e.g. "PPSA01234" (from the PS5's network announcement)
+	std::string name;               // shown in the UI
+	StreamOpts opts;
+};
+
+struct Settings
+{
+	StreamOpts opts;                // default stream settings (all games without a profile)
+	std::vector<GameProfile> profiles;
+	GameProfile *FindProfile(const std::string &title_id);
+	const StreamOpts &For(const std::string &title_id);   // the profile's settings, or the defaults
+	// display
 	bool fullscreen = true;
 	bool show_stats = false;
 	// audio

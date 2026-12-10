@@ -31,7 +31,8 @@ class Stream
 {
 public:
 	~Stream();
-	bool Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *audio, HANDLE frame_event, bool hdr, std::string *error,
+	bool Start(const Console &c, const std::string &ip, Renderer *renderer, Audio *audio, HANDLE frame_event, const struct StreamOpts &opts,
+		bool hdr, std::string *error,
 		class Replay *replay = nullptr);
 	void RequestKeyframe();  // ask the PS5 for a fresh IDR frame (clip start point)
 	void Stop();             // ask the session to end (non-blocking)

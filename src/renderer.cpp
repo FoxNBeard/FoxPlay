@@ -326,13 +326,35 @@ Texture2D<float> lp : register(t2);
 Texture2D<float> lc : register(t3);
 Texture2D<float2> mv : register(t4);
 SamplerState s : register(s0);
-float Err(float2 h, float2 d)
+static const float kStatic = 0.09;
+// brightness difference: colour is stored at half resolution, so thin lines' colour edges wobble
+float Diff(float3 x, float3 y)
 {
+	return abs(dot(x - y, float3(0.299, 0.587, 0.114)));
+}
+bool Same(int2 i)
+{
+	i = clamp(i, 0, int2(frame_size) - 1);
+	float3 x = rp.Load(int3(i, 0)).rgb, y = rc.Load(int3(i, 0)).rgb, e = abs(x - y);
+	// brightness strictly, colour loosely (half-resolution colour blurs thin lines a little)
+	return Diff(x, y) < kStatic && max(e.r, max(e.g, e.b)) < 0.2;
+}
+// unchanged here and along a short line through it (a lone match inside moving texture is chance)
+bool Static(float2 q)
+{
+	int2 i = int2(q);
+	return Same(i) && ((Same(i + int2(1, 0)) && Same(i - int2(1, 0))) || (Same(i + int2(0, 1)) && Same(i - int2(0, 1))));
+}
+// how well the two frames agree along motion d (full-size pixels), judged on a small cross of
+// full-resolution samples, so thin static things like a crosshair are seen
+float Err(float2 p, float2 d)
+{
+	const float3 w = float3(0.299, 0.587, 0.114);
 	float e = 0;
 	[unroll] for(int i = 0; i < 5; i++)
 	{
-		float2 o = i == 0 ? float2(0, 0) : (i == 1 ? float2(1.5, 0) : (i == 2 ? float2(-1.5, 0) : (i == 3 ? float2(0, 1.5) : float2(0, -1.5))));
-		e += abs(lp.SampleLevel(s, (h + o - d) / half_size, 0) - lc.SampleLevel(s, (h + o + d) / half_size, 0));
+		float2 o = i == 0 ? float2(0, 0) : (i == 1 ? float2(2, 0) : (i == 2 ? float2(-2, 0) : (i == 3 ? float2(0, 2) : float2(0, -2))));
+		e += abs(dot(rp.SampleLevel(s, (p + o - d) / frame_size, 0).rgb, w) - dot(rc.SampleLevel(s, (p + o + d) / frame_size, 0).rgb, w));
 	}
 	return e;
 }
@@ -351,17 +373,32 @@ float4 main(float4 pos : SV_Position) : SV_Target
 	float2 v00 = mv[clamp(i0, 0, grid - 1)], v10 = mv[clamp(i0 + int2(1, 0), 0, grid - 1)];
 	float2 v01 = mv[clamp(i0 + int2(0, 1), 0, grid - 1)], v11 = mv[clamp(i0 + int2(1, 1), 0, grid - 1)];
 	float2 vb = lerp(lerp(v00, v10, f.x), lerp(v01, v11, f.x), f.y);
-	float2 c[5] = { vb, v00, v10, v01, v11 };
+	// candidates (full-size pixels): the smooth field, the four nearest block vectors, and "not moving"
+	// (HUD, crosshair, score: drawn on top of a moving picture, they must stay where they are)
+	float2 c[6] = { vb * 2, v00 * 2, v10 * 2, v01 * 2, v11 * 2, float2(0, 0) };
 	float be = 1e9;
-	float2 bd = 0;
-	[unroll] for(int k = 0; k < 5; k++)
+	float2 d = 0;
+	[unroll] for(int k = 0; k < 6; k++)
 	{
-		float e = Err(h, c[k]) + (k == 0 ? 0 : 0.01);   // the smooth (blended) field wins ties
-		if(e < be) { be = e; bd = c[k]; }
+		float e = Err(p, c[k]) + (k == 0 ? 0 : 0.01);   // the smooth field wins ties
+		if(e < be) { be = e; d = c[k]; }
 	}
-	float2 d = bd * 2;   // half size -> full size
+	// fixed on-screen things (crosshair, HUD): the same in both frames at the same spot
+	float3 p0 = rp.Load(int3(p, 0)).rgb, c0 = rc.Load(int3(p, 0)).rgb;
 	float3 a = rp.SampleLevel(s, (p - d) / frame_size, 0).rgb;
 	float3 b = rc.SampleLevel(s, (p + d) / frame_size, 0).rgb;
+	float moved_err = Diff(a, b);
+	if(Static(p) && Diff((p0 + c0) * 0.5, (a + b) * 0.5) > kStatic)
+		return float4((p0 + c0) * 0.5, 1);   // stays put: it doesn't follow the picture behind it
+	if(any(d != 0) && moved_err > kStatic)
+	{
+		// a moving pixel must not borrow colour from a fixed spot (that's what copies a crosshair around)
+		bool sa = Static(p - d), sb = Static(p + d);
+		if(sa && !sb)
+			return float4(b, 1);
+		if(sb && !sa)
+			return float4(a, 1);
+	}
 	return float4((a + b) * 0.5, 1);
 }
 )";

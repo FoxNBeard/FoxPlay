@@ -79,7 +79,10 @@ bool App::Init()
 		last_end.played_s = 4860;
 		last_end.at = NowMs();
 	}
-	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (test_instance ? 0 : SDL_INIT_GAMEPAD)))
+	bool vpad_test = TestEnv("FOXPLAY_TEST_VPAD") != nullptr;
+	if(vpad_test)
+		SDL_SetHint(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "0x045E/0x0B13");   // test: only the virtual pad, never a real one
+	if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | (test_instance && !vpad_test ? 0 : SDL_INIT_GAMEPAD)))
 	{
 		Log("SDL_Init failed: %s", SDL_GetError());
 		return false;
@@ -1047,6 +1050,7 @@ void App::UpdateFlow()
 		if(stream && stream->Ended())
 			EndStream("", false);
 	}
+	gamepads.Tick(now);
 	if(stream && stream->Connected())
 	{
 		if(screen == Screen::Streaming && !menu_open && gamepads.TakeMenuChord(now))
@@ -1399,6 +1403,59 @@ int App::Run()
 				done = true;
 				Screenshot();
 				SaveClip();
+			}
+		}
+		if(TestEnv("FOXPLAY_TEST_VPAD"))
+		{
+			// test hook: a virtual Xbox controller pressing a script of buttons; logs what the PS5 would get
+			static double t0 = NowMs();
+			static SDL_Joystick *vj = nullptr;
+			static int step = 0;
+			static uint32_t last = 0xffffffff;
+			double t = NowMs() - t0;
+			struct Act { double at; int button; bool down; };
+			static const Act acts[] = {
+				{ 1500, SDL_GAMEPAD_BUTTON_BACK, true }, { 1550, SDL_GAMEPAD_BUTTON_BACK, false },          // quick View tap
+				{ 2000, SDL_GAMEPAD_BUTTON_BACK, true }, { 2500, SDL_GAMEPAD_BUTTON_BACK, false },          // View held
+				{ 3000, SDL_GAMEPAD_BUTTON_BACK, true }, { 3050, SDL_GAMEPAD_BUTTON_START, true },          // View + Menu
+				{ 3500, SDL_GAMEPAD_BUTTON_START, false }, { 3520, SDL_GAMEPAD_BUTTON_BACK, false },
+				{ 4000, SDL_GAMEPAD_BUTTON_START, true }, { 4100, SDL_GAMEPAD_BUTTON_START, false },        // Menu alone
+				{ 4300, SDL_GAMEPAD_BUTTON_SOUTH, true }, { 4400, SDL_GAMEPAD_BUTTON_SOUTH, false },        // A
+				{ 4600, SDL_GAMEPAD_BUTTON_MISC1, true }, { 4700, SDL_GAMEPAD_BUTTON_MISC1, false },        // Share
+				{ 4900, SDL_GAMEPAD_BUTTON_GUIDE, true }, { 5000, SDL_GAMEPAD_BUTTON_GUIDE, false },        // Xbox button
+			};
+			if(!vj && t > 500)
+			{
+				SDL_VirtualJoystickDesc d;
+				SDL_INIT_INTERFACE(&d);
+				d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+				d.vendor_id = 0x045E;    // Microsoft
+				d.product_id = 0x0B13;   // Xbox Series controller
+				d.naxes = SDL_GAMEPAD_AXIS_COUNT;
+				d.nbuttons = SDL_GAMEPAD_BUTTON_MISC1 + 1;
+				d.button_mask = (1u << (SDL_GAMEPAD_BUTTON_MISC1 + 1)) - 1;
+				d.axis_mask = (1u << SDL_GAMEPAD_AXIS_COUNT) - 1;
+				d.name = "Virtual Xbox";
+				SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
+				vj = id ? SDL_OpenJoystick(id) : nullptr;
+				Log("Vpad: attached %s", vj ? "ok" : SDL_GetError());
+			}
+			while(vj && step < (int)(sizeof(acts) / sizeof(acts[0])) && t >= acts[step].at)
+			{
+				SDL_SetJoystickVirtualButton(vj, acts[step].button, acts[step].down);
+				step++;
+			}
+			static bool said = false;
+			if(!said && t > 5500)
+			{
+				said = true;
+				Log("Vpad: end, %d pad(s): %s", gamepads.Count(), gamepads.Summary().c_str());
+			}
+			uint32_t b = gamepads.State().buttons;
+			if(b != last)
+			{
+				Log("Vpad: t=%.0f ms  PS5 buttons 0x%05x  (%s)", t, b, gamepads.Summary().c_str());
+				last = b;
 			}
 		}
 		if(TestEnv("FOXPLAY_TEST_UPDATE_AUTO") && updater.GetState() == Updater::State::Available && !update_install)

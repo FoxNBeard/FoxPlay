@@ -24,6 +24,7 @@
 - **HDR10.** When Windows HDR is on, HDR games stream in HDR and reach your screen untouched. Menus stay at a comfortable brightness.
 - **One button to play.** FoxPlay finds your PS5 on your network, wakes it from rest mode and connects. Press **Play** or ✕ on your controller.
 - **Knows why a session ended.** If the PS5 goes into rest mode, the connection drops or Remote Play is busy, FoxPlay says so in plain words and offers **Reconnect**.
+- **Xbox and other controllers.** Play with an Xbox, Switch Pro or other controller: View works as the touchpad (or Create), View + Menu together is the PS button, rumble included.
 - **Play away from home.** When your PS5 isn't on the same network, FoxPlay connects through PlayStation Network, like Sony's app: no port forwarding. Sign in once in *Settings → Play away from home*.
 - **Sign in with PlayStation.** Pair your PS5 by signing in. No 8-digit codes or Account IDs to look up (the code method is still there as a backup).
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.

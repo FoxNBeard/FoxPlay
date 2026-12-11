@@ -730,7 +730,10 @@ static void DrawHome(App &app)
 		if(BigButton("##play", reconnect ? "\xEE\x9C\xAC" : ICON_PLAY, reconnect ? "Reconnect" : "Play", ImVec2(S(380), S(78)), true, breathe))
 			app.Play();
 		ImGui::EndDisabled();
-		const char *hint = !app.gamepads.GetStatus().empty() ? "or press Cross on your controller" : "Connect a controller to play";
+		auto pads_now = app.gamepads.GetStatus();
+		const char *hint = pads_now.empty() ? "Connect a controller to play"
+			: pads_now[0].name == "Xbox controller" ? "or press A on your controller"
+			: pads_now[0].name == "Switch Pro Controller" ? "or press B on your controller" : "or press Cross on your controller";
 		CenteredText(dl, app.fonts.ui, 13, cx, by + S(96), Col(t.text_dim), hint);
 		ImGui::PopStyleVar();
 		if(!busy && app.gamepads.Count() && app.gamepads.PressedThisFrame(SDL_GAMEPAD_BUTTON_SOUTH))
@@ -1207,7 +1210,13 @@ static void DrawSettings(App &app)
 			s.rumble_strength = rs / 100.0f;
 			changed = true;
 		}
-		ImGui::TextDisabled("Stream menu: Ctrl+O or hold L1 + R1 + L3 + R3");
+		static const char *vb[] = { "Touchpad click", "Create" };
+		if(Segmented("View button", &s.view_button, vb, 2, "On Xbox and other controllers"))
+			changed = true;
+		ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
+		ImGui::TextWrapped("PS button: View + Menu together, or the Xbox button.   Create: Share button (Xbox Series) or the View button set to Create.");
+		ImGui::PopStyleColor();
+		ImGui::TextDisabled("Stream menu: Ctrl+O, or hold L1 + R1 + L3 + R3 (Xbox: LB + RB + LS + RS)");
 	}
 	EndCard();
 
@@ -1673,7 +1682,7 @@ static void DrawMenu(App &app, float m)
 	Console *c = app.SelectedConsole();
 	ImGui::TextUnformatted(c ? c->nickname.c_str() : "PS5");
 	PopFont();
-	ImGui::TextDisabled("Ctrl+O or hold L1 + R1 + L3 + R3 opens this menu");
+	ImGui::TextDisabled("Ctrl+O, or hold L1 + R1 + L3 + R3 (Xbox: LB + RB + LS + RS) opens this menu");
 	ImGui::Dummy(ImVec2(0, S(4)));
 	float bw = ImGui::GetContentRegionAvail().x;
 	{

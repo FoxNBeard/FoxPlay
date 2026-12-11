@@ -22,6 +22,7 @@ public:
 	bool TakeChanged();                      // true once after any input change
 	bool TakeMenuChord(double now_ms);       // L1+R1+L3+R3 held 0.8 s: open the stream menu
 	void SetSuppressed(bool s);              // menu open: send idle state to the console
+	void Tick(double now_ms);                // timed button mapping (View tap vs View + Menu)
 
 	void Rumble(uint8_t left, uint8_t right);
 	void HapticRumble(uint16_t strength);
@@ -58,7 +59,13 @@ private:
 		SDL_Gamepad *gp = nullptr;
 		SDL_JoystickID id = 0;
 		bool ds5 = false;
+		bool ps = false;          // PlayStation pad (own touchpad / PS / Create buttons)
 		std::string name;
+		uint32_t raw = 0;         // SDL buttons held
+		uint32_t fixed = 0;       // PS bits from buttons that map 1:1
+		double back_at = -1;      // non-PlayStation pads: when View went down (decides tap vs combo)
+		bool combo = false;       // View + Menu held together: the PS button
+		double tap_until = -1;    // a quick View tap, sent for a moment after release
 		ChiakiControllerState state{};
 		std::map<std::pair<int, int>, uint8_t> touches;   // (touchpad, finger) -> chiaki touch id
 		ChiakiOrientationTracker orient{};
@@ -67,6 +74,8 @@ private:
 		double last_input_ms = -1;
 	};
 	void MarkInput(Pad *p);
+	void Remap(Pad *p, double now);
+	static std::string PadName(const Pad *p);
 	Pad *Find(SDL_JoystickID id);
 	void Open(SDL_JoystickID id);
 	void Close(SDL_JoystickID id);

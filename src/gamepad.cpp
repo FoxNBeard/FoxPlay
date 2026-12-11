@@ -1,4 +1,5 @@
 #include "gamepad.h"
+#include "settings.h"
 #include "applog.h"
 
 #include <cmath>
@@ -47,6 +48,7 @@ void Gamepads::Open(SDL_JoystickID id)
 	p->gp = gp;
 	p->id = id;
 	p->ds5 = SDL_GetGamepadType(gp) == SDL_GAMEPAD_TYPE_PS5;
+	p->ps = p->ds5 || SDL_GetGamepadType(gp) == SDL_GAMEPAD_TYPE_PS4 || SDL_GetGamepadType(gp) == SDL_GAMEPAD_TYPE_PS3;
 	const char *n = SDL_GetGamepadName(gp);
 	p->name = n ? n : "Controller";
 	chiaki_controller_state_set_idle(&p->state);
@@ -104,6 +106,71 @@ static uint32_t ButtonBit(Uint8 b)
 	}
 }
 
+// SDL buttons -> PS5 buttons. PlayStation pads map 1:1. Other pads (Xbox, Switch, ...) have no touchpad,
+// PS or Create button, so: View (Back) = touchpad click or Create (setting), View + Menu together = PS,
+// the pad's own home button (Xbox / Home) = PS, Share / Capture = Create.
+// A View press waits ~120 ms before it counts, so starting the View + Menu combo never clicks the touchpad.
+void Gamepads::Remap(Pad *p, double now)
+{
+	auto held = [&](SDL_GamepadButton b) { return (p->raw >> b) & 1; };
+	uint32_t out = 0;
+	for(int b = 0; b < 32; b++)
+		if((p->raw >> b) & 1)
+		{
+			bool special = !p->ps && (b == SDL_GAMEPAD_BUTTON_BACK || b == SDL_GAMEPAD_BUTTON_START);
+			if(!special)
+				out |= ButtonBit((SDL_GamepadButton)b);
+		}
+	if(!p->ps)
+	{
+		if(held(SDL_GAMEPAD_BUTTON_MISC1))
+			out |= CHIAKI_CONTROLLER_BUTTON_SHARE;   // Xbox Series Share / Switch Capture
+		bool back = held(SDL_GAMEPAD_BUTTON_BACK), start = held(SDL_GAMEPAD_BUTTON_START);
+		uint32_t view_bit = GetSettings().view_button == 1 ? CHIAKI_CONTROLLER_BUTTON_SHARE : CHIAKI_CONTROLLER_BUTTON_TOUCHPAD;
+		if(back && start)
+			p->combo = true;
+		if(p->combo)
+		{
+			if(back || start)
+				out |= CHIAKI_CONTROLLER_BUTTON_PS;
+			else
+				p->combo = false;   // both released
+			p->back_at = -1;
+		}
+		else
+		{
+			if(back && p->back_at < 0)
+				p->back_at = now;
+			if(!back && p->back_at >= 0)
+			{
+				if(now - p->back_at < 120)
+					p->tap_until = now + 60;   // released before it counted: still send a short tap
+				p->back_at = -1;
+			}
+			if((back && now - p->back_at >= 120) || now < p->tap_until)
+				out |= view_bit;
+			if(start)
+				out |= CHIAKI_CONTROLLER_BUTTON_OPTIONS;
+		}
+	}
+	if(out != p->state.buttons)
+	{
+		p->state.buttons = out;
+		changed = true;
+	}
+}
+
+void Gamepads::Tick(double now)
+{
+	for(auto &p : pads)
+		if(!p->ps && (p->back_at >= 0 || p->tap_until >= 0))
+		{
+			Remap(p.get(), now);   // a held View starts counting, or a short tap ends
+			if(p->tap_until >= 0 && now >= p->tap_until)
+				p->tap_until = -1;
+		}
+}
+
 void Gamepads::HandleEvent(const SDL_Event &e)
 {
 	switch(e.type)
@@ -124,14 +191,13 @@ void Gamepads::HandleEvent(const SDL_Event &e)
 				pressed_frame |= 1u << e.gbutton.button;
 			if(e.gbutton.down)
 				MarkInput(p);
-			uint32_t bit = ButtonBit(e.gbutton.button);
-			if(!bit)
+			if(e.gbutton.button >= 32)
 				return;
 			if(e.gbutton.down)
-				p->state.buttons |= bit;
+				p->raw |= 1u << e.gbutton.button;
 			else
-				p->state.buttons &= ~bit;
-			changed = true;
+				p->raw &= ~(1u << e.gbutton.button);
+			Remap(p, NowMs());
 			return;
 		}
 		case SDL_EVENT_GAMEPAD_AXIS_MOTION:
@@ -343,6 +409,19 @@ void Gamepads::MarkInput(Pad *p)
 	p->last_input_ms = last_input_any = NowMs();
 }
 
+std::string Gamepads::PadName(const Pad *p)
+{
+	switch(SDL_GetGamepadType(p->gp))
+	{
+		case SDL_GAMEPAD_TYPE_PS5: return "DualSense";
+		case SDL_GAMEPAD_TYPE_PS4: return "DualShock 4";
+		case SDL_GAMEPAD_TYPE_XBOX360:
+		case SDL_GAMEPAD_TYPE_XBOXONE: return "Xbox controller";
+		case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO: return "Switch Pro Controller";
+		default: return p->name.empty() ? "Controller" : p->name;
+	}
+}
+
 std::vector<Gamepads::Status> Gamepads::GetStatus() const
 {
 	std::vector<Status> out;
@@ -360,7 +439,7 @@ std::vector<Gamepads::Status> Gamepads::GetStatus() const
 		Status s;
 		SDL_GamepadType t = SDL_GetGamepadType(p->gp);
 		s.ds5 = p->ds5;
-		s.name = p->ds5 ? "DualSense" : t == SDL_GAMEPAD_TYPE_PS4 ? "DualShock 4" : p->name;
+		s.name = PadName(p.get());
 		s.wired = SDL_GetGamepadConnectionState(p->gp) == SDL_JOYSTICK_CONNECTION_WIRED;
 		int pct = -1;
 		s.power = SDL_GetGamepadPowerInfo(p->gp, &pct);
@@ -376,7 +455,7 @@ std::string Gamepads::Summary() const
 	if(pads.empty())
 		return "No controller";
 	auto &p = pads.front();
-	std::string s = p->ds5 ? "DualSense" : p->name;
+	std::string s = PadName(p.get());
 	s += SDL_GetGamepadConnectionState(p->gp) == SDL_JOYSTICK_CONNECTION_WIRED ? " (USB)" : " (wireless)";
 	if(pads.size() > 1)
 		s += " +" + std::to_string(pads.size() - 1);

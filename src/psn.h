@@ -27,6 +27,17 @@ struct PsnDevice
 	bool remote_play = false;
 };
 
+// Remembered PlayStation sign-in, for playing over the internet. Only Sony's renewable sign-in token is
+// kept (never the password), DPAPI-encrypted for this Windows account in %APPDATA%\FoxPlay\psn.dat.
+bool PsnSignedIn();
+std::string PsnOnlineId();                  // account name to show (may be empty)
+std::string PsnAccountIdB64();
+// A fresh access token (renews it with Sony when needed). Blocking network call: worker threads only.
+bool PsnAccessToken(std::string *token, std::string *error);
+void PsnSignOut();
+bool PsnListDevices(const std::string &token, std::vector<PsnDevice> *out);
+std::string PsnUidHex(const uint8_t uid[32]);
+
 class Psn
 {
 public:
@@ -41,7 +52,7 @@ public:
 	std::string Error();
 	std::string AccountId();          // base64, 8 bytes (what the PIN pairing also needs)
 	std::vector<PsnDevice> Devices();
-	bool TakeResult(ChiakiRegisteredHost *out, std::string *ip);   // Paired: the new pairing (once)
+	bool TakeResult(ChiakiRegisteredHost *out, std::string *ip, std::string *psn_uid = nullptr);   // Paired: the new pairing (once)
 
 private:
 	void SignInThread(HWND owner);
@@ -55,6 +66,7 @@ private:
 	std::string error, account, token, pair_ip;
 	std::vector<PsnDevice> devices;
 	ChiakiRegisteredHost result{};
+	std::string result_uid;
 	bool result_ready = false;
 };
 

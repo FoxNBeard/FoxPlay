@@ -359,6 +359,8 @@ Console *App::SelectedConsole()
 bool App::SelectedHost(FoundHost *out)
 {
 	Console *c = SelectedConsole();
+	if(c && TestEnv("FOXPLAY_TEST_CONSOLE") && !strcmp(TestEnv("FOXPLAY_TEST_CONSOLE"), "away"))
+		return false;   // test hook: the PS5 isn't on this network
 	if(c && TestEnv("FOXPLAY_TEST_CONSOLE"))
 	{
 		out->mac = c->mac; out->ip = "192.0.2.10"; out->name = "PS5";
@@ -396,6 +398,11 @@ void App::Play()
 	retry_at = 0;
 	FoundHost h;
 	bool found = discovery.Find(c->mac, &h);
+	if(AwayFromHome())
+	{
+		Connect("", true);   // not on this network: through PlayStation Network
+		return;
+	}
 	if(found && h.state == HostState::Ready)
 	{
 		Connect(h.ip);
@@ -422,6 +429,18 @@ void App::Play()
 	screen = Screen::Waking;
 }
 
+bool App::AwayFromHome()
+{
+	const Settings &s = GetSettings();
+	if(!s.internet_play || !PsnSignedIn())
+		return false;
+	if(TestEnv("FOXPLAY_FORCE_INTERNET"))
+		return true;   // test hook: use the internet route even at home
+	Console *c = SelectedConsole();
+	FoundHost h;
+	return c && !SelectedHost(&h) && NowMs() - discovery_started > 3000;
+}
+
 void App::Cancel()
 {
 	if(screen == Screen::Waking)
@@ -430,8 +449,9 @@ void App::Cancel()
 		EndStream("", false);
 }
 
-void App::Connect(const std::string &ip)
+void App::Connect(const std::string &ip, bool internet)
 {
+	session_internet = internet;
 	Console *c = SelectedConsole();
 	if(!c)
 		return;
@@ -464,7 +484,14 @@ void App::Connect(const std::string &ip)
 		GameProfile *gp = GetSettings().FindProfile(session_title);
 		const StreamOpts &o = GetSettings().For(session_title);
 		Log("Profile: %s", gp ? gp->name.c_str() : "default");
-		ok = stream->Start(*c, ip, &renderer, &audio, frame_event, o, o.hdr && di.hdr, &err, &replay);
+		if(internet)
+		{
+			StreamOpts io = o;
+			io.bitrate_kbps = std::min(o.bitrate_kbps, s.internet_bitrate_kbps);   // home upload is the limit
+			ok = stream->StartInternet(*c, &renderer, &audio, frame_event, io, io.hdr && di.hdr, &err, &replay);
+		}
+		else
+			ok = stream->Start(*c, ip, &renderer, &audio, frame_event, o, o.hdr && di.hdr, &err, &replay);
 		if(!ok)
 			stream.reset();
 	}
@@ -475,13 +502,13 @@ void App::Connect(const std::string &ip)
 		Toast(err, true);
 		return;
 	}
-	if(c->last_ip != ip)
+	if(!internet && c->last_ip != ip)
 	{
 		c->last_ip = ip;
 		SaveConsoles();
 	}
 	discovery.Stop();   // no discovery pings while streaming
-	status_line = "Connecting";
+	status_line = internet ? "Connecting over the internet" : "Connecting";
 	phase_start = NowMs();
 	screen = Screen::Connecting;
 }
@@ -910,7 +937,7 @@ void App::UpdateFlow()
 	{
 		retry_at = 0;
 		if(Console *c = SelectedConsole())
-			Connect(c->last_ip);
+			Connect(c->last_ip, session_internet);
 	}
 	if(now - last_theme_check > 1000)
 	{
@@ -919,6 +946,28 @@ void App::UpdateFlow()
 		{
 			ApplyImGuiStyle(ui_scale);
 			SetDarkTitleBar(hwnd, CurrentTheme().dark);
+		}
+	}
+
+	if(stream && stream->Internet())
+	{
+		std::string why;
+		if(screen == Screen::Connecting && stream->PrepFailed(&why))
+			EndStream(why, !why.empty());   // empty: cancelled
+		else if(screen == Screen::Connecting && stream->Preparing())
+		{
+			std::string st = stream->PrepStep();
+			if(!st.empty())
+				status_line = st;
+		}
+		else if(Console *c = SelectedConsole(); c && c->psn_uid.empty())
+		{
+			std::string uid = stream->FoundPsnUid();
+			if(!uid.empty())
+			{
+				c->psn_uid = uid;   // next time: straight to this PS5
+				SaveConsoles();
+			}
 		}
 	}
 
@@ -973,10 +1022,11 @@ void App::UpdateFlow()
 	{
 		// code-free pairing finished (Psn worker): save it exactly like a PIN pairing
 		ChiakiRegisteredHost h;
-		std::string ip;
-		if(psn.TakeResult(&h, &ip))
+		std::string ip, uid;
+		if(psn.TakeResult(&h, &ip, &uid))
 		{
 			Console c = ConsoleFromRegistered(h);
+			c.psn_uid = uid;
 			FoundHost fh;
 			if(ip.empty() && discovery.Find(c.mac, &fh))
 				ip = fh.ip;

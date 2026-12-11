@@ -577,9 +577,10 @@ static void DrawHome(App &app)
 	bool searching = !found && now - app.discovery_started < 3000;
 	bool ready = found && h.state == HostState::Ready;
 	bool busy = app.screen == Screen::Waking || app.screen == Screen::Connecting;
+	bool away = !found && !searching && GetSettings().internet_play && PsnSignedIn();   // reachable over the internet
 
 	// status colour, cross-faded when it changes
-	ImVec4 target = searching ? ImVec4(0.55f, 0.6f, 0.8f, 1) : !found ? t.bad : ready ? t.good : t.warn;
+	ImVec4 target = searching ? ImVec4(0.55f, 0.6f, 0.8f, 1) : away ? t.accent : !found ? t.bad : ready ? t.good : t.warn;
 	if(busy)
 		target = t.accent;
 	ImGuiID sid = ImGui::GetID("##status");
@@ -593,7 +594,8 @@ static void DrawHome(App &app)
 	dl->AddText(app.fonts.strong, S(38), Snap(ImVec2(cx - ns.x / 2, ny)), Col(t.text), name.c_str());
 
 	// status pill
-	std::string st = busy ? app.status_line : searching ? "Looking for your PS5" : !found ? "Not found on the network" : StateText(h.state);
+	std::string st = busy ? app.status_line : searching ? "Looking for your PS5" : away ? "Away from home: Play connects over the internet"
+		: !found ? "Not found on the network" : StateText(h.state);
 	if(busy)
 	{
 		int secs = (int)((now - app.phase_start) / 1000.0);
@@ -620,6 +622,8 @@ static void DrawHome(App &app)
 		if(!h.running_app.empty())
 			detail += "   \xC2\xB7   " + h.running_app;
 	}
+	else if(away)
+		detail = "Through PlayStation Network";
 	else if(!searching)
 		detail = "Turn the PS5 on or put it in rest mode";
 
@@ -1134,6 +1138,65 @@ static void DrawSettings(App &app)
 	}
 	EndCard();
 
+	SectionTitle("Play away from home");
+	BeginCard("##away");
+	{
+		Psn::State ps = app.psn.GetState();
+		bool signing = ps == Psn::State::SigningIn || ps == Psn::State::Checking;
+		if(signing)
+		{
+			ImGui::AlignTextToFramePadding();
+			ImGui::TextUnformatted("Signing in with PlayStation\xE2\x80\xA6");
+		}
+		else if(PsnSignedIn())
+		{
+			std::string who = PsnOnlineId();
+			ImGui::AlignTextToFramePadding();
+			ImGui::PushStyleColor(ImGuiCol_Text, t.good);
+			ImGui::TextUnformatted("\xEE\x9C\xBE");   // check
+			ImGui::PopStyleColor();
+			ImGui::SameLine();
+			ImGui::Text("Signed in with PlayStation%s%s", who.empty() ? "" : " as ", who.c_str());
+			if(ImGui::Button("Switch account"))
+			{
+				PsnSignOut();
+				app.psn.SignIn(app.hwnd);
+			}
+			ImGui::SameLine();
+			if(ImGui::Button("Sign out"))
+			{
+				PsnSignOut();
+				app.psn.Reset();
+			}
+		}
+		else
+		{
+			ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
+			ImGui::TextWrapped("Sign in with PlayStation to play your PS5 from anywhere. When the PS5 isn't on the same network, FoxPlay connects through PlayStation Network. Your password goes to Sony's page only; FoxPlay keeps Sony's sign-in encrypted for your Windows account.");
+			ImGui::PopStyleColor();
+			if(ImGui::Button("Sign in with PlayStation"))
+				app.psn.SignIn(app.hwnd);
+			if(ps == Psn::State::Failed)
+			{
+				ImGui::PushStyleColor(ImGuiCol_Text, t.bad);
+				ImGui::TextWrapped("%s", app.psn.Error().c_str());
+				ImGui::PopStyleColor();
+			}
+		}
+		ImGui::Dummy(ImVec2(0, S(2)));
+		changed |= Toggle("Play over the internet", &s.internet_play, "When your PS5 isn't on this network, Play connects through PlayStation Network");
+		float ib = s.internet_bitrate_kbps / 1000.0f;
+		if(SliderRow("Internet bitrate", "Upper limit away from home; your home internet's upload speed decides what works. 15 Mbps suits most connections.", &ib, 5, 50, "%.0f Mbps", 1))
+		{
+			s.internet_bitrate_kbps = (int)std::lround(ib) * 1000;
+			changed = true;
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, t.text_dim);
+		ImGui::TextWrapped("On the PS5, for waking it from rest mode: Settings \xE2\x80\xBA System \xE2\x80\xBA Power Saving \xE2\x80\xBA Features Available in Rest Mode \xE2\x80\xBA turn on Stay Connected to the Internet and Enable Turning On PS5 from Network.");
+		ImGui::PopStyleColor();
+	}
+	EndCard();
+
 	SectionTitle("Controller");
 	BeginCard("##controller");
 	{
@@ -1492,7 +1555,8 @@ static void DrawStats(App &app, float alpha)
 	char lines[12][160];
 	int n = 0;
 	if(st)
-		snprintf(lines[n++], 160, "%dx%d @ %d  \xC2\xB7  %s", st->Width(), st->Height(), st->Fps(), dec->HwName());
+		snprintf(lines[n++], 160, "%dx%d @ %d  \xC2\xB7  %s%s", st->Width(), st->Height(), st->Fps(), dec->HwName(),
+			st->Internet() ? "  \xC2\xB7  over the internet" : "");
 	else
 		snprintf(lines[n++], 160, "Test video  \xC2\xB7  %s", dec->HwName());
 	if(app.SmoothActive() && app.smooth_fps > 0.5)

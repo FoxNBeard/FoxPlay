@@ -18,6 +18,7 @@ struct Console
 	uint8_t rp_key[0x10] = {};
 	uint32_t rp_key_type = 0;
 	std::string last_ip;
+	std::string psn_uid;            // PlayStation Network device id (hex), for playing over the internet
 };
 
 std::vector<Console> &Consoles();

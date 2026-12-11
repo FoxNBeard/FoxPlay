@@ -89,6 +89,7 @@ void LoadConsoles()
 			Unhex(j.value("rp_key", ""), c.rp_key, sizeof(c.rp_key));
 			c.rp_key_type = j.value("rp_key_type", 0u);
 			c.last_ip = j.value("last_ip", "");
+			c.psn_uid = j.value("psn_uid", "");
 			if(!c.mac.empty())
 				g_consoles.push_back(c);
 		}
@@ -105,7 +106,7 @@ void SaveConsoles()
 	for(auto &c : g_consoles)
 		arr.push_back({{"nickname", c.nickname}, {"mac", c.mac}, {"target", c.target},
 			{"regist_key", Hex(c.regist_key, sizeof(c.regist_key))}, {"rp_key", Hex(c.rp_key, sizeof(c.rp_key))},
-			{"rp_key_type", c.rp_key_type}, {"last_ip", c.last_ip}});
+			{"rp_key_type", c.rp_key_type}, {"last_ip", c.last_ip}, {"psn_uid", c.psn_uid}});
 	std::string text = arr.dump();
 	DATA_BLOB in{(DWORD)text.size(), (BYTE *)text.data()}, out{};
 	if(!CryptProtectData(&in, L"FoxPlay consoles", nullptr, nullptr, nullptr, 0, &out))
@@ -138,10 +139,12 @@ bool AddConsole(const Console &c)
 {
 	if(Console *e = FindConsole(c.mac))
 	{
-		std::string ip = e->last_ip;
+		std::string ip = e->last_ip, uid = e->psn_uid;
 		*e = c;
 		if(e->last_ip.empty())
 			e->last_ip = ip;
+		if(e->psn_uid.empty())
+			e->psn_uid = uid;
 		return false;
 	}
 	g_consoles.push_back(c);

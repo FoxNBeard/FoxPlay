@@ -24,6 +24,7 @@
 - **HDR10.** When Windows HDR is on, HDR games stream in HDR and reach your screen untouched. Menus stay at a comfortable brightness.
 - **One button to play.** FoxPlay finds your PS5 on your network, wakes it from rest mode and connects. Press **Play** or ✕ on your controller.
 - **Knows why a session ended.** If the PS5 goes into rest mode, the connection drops or Remote Play is busy, FoxPlay says so in plain words and offers **Reconnect**.
+- **Play away from home.** When your PS5 isn't on the same network, FoxPlay connects through PlayStation Network, like Sony's app: no port forwarding. Sign in once in *Settings → Play away from home*.
 - **Sign in with PlayStation.** Pair your PS5 by signing in. No 8-digit codes or Account IDs to look up (the code method is still there as a backup).
 - **Full DualSense support.** Rumble, adaptive triggers, lightbar, touchpad, motion, and haptics over USB.
 - **Controller status.** Battery level, USB/Bluetooth, and a light that flashes on every button press, on the home screen and while playing.
@@ -72,7 +73,9 @@ FoxPlay installs for your Windows user only (no admin rights needed). Everything
 
 ## Privacy
 
-FoxPlay only talks to your PS5, to PlayStation's sign-in page, and to GitHub to check this repository for a new version (at start and every 6 hours; you can turn this off in *Settings → Updates*). It has no tracking and keeps your pairing data encrypted for your Windows user.
+FoxPlay only talks to your PS5, to PlayStation Network (sign-in, and setting up the connection when you play away from home), and to GitHub to check this repository for a new version (at start and every 6 hours; you can turn this off in *Settings → Updates*). It has no tracking.
+
+Your password is only ever typed into Sony's own sign-in page; FoxPlay never sees or stores it. To play away from home, FoxPlay keeps Sony's renewable sign-in token, encrypted for your Windows user, like Sony's own app keeps you signed in. *Settings → Play away from home → Sign out* deletes it. Pairing data is encrypted the same way.
 
 ## Building from source
 

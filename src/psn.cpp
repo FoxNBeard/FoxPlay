@@ -11,12 +11,14 @@
 
 #include <WebView2.h>
 #include <dwmapi.h>
+#include <dpapi.h>
 #include <winhttp.h>
 
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <functional>
+#include <algorithm>
 
 namespace fp {
 
@@ -134,6 +136,206 @@ static std::string BasicAuth()
 	chiaki_base64_encode((const uint8_t *)up.data(), up.size(), b64, sizeof(b64));
 	return std::string("Authorization: Basic ") + b64 + "\r\n";
 }
+
+// ---------------------------------------------------------------- remembered sign-in
+
+static std::mutex g_login_mutex;
+static std::string g_refresh, g_account, g_online_id, g_access;
+static double g_access_until = 0;   // GetTickCount64 ms
+static bool g_loaded = false;
+
+static std::wstring LoginPath() { return AppDataDir() + L"\\psn.dat"; }
+
+static std::string HexOf(const uint8_t *p, size_t n)
+{
+	static const char *d = "0123456789abcdef";
+	std::string s;
+	for(size_t i = 0; i < n; i++)
+	{
+		s += d[p[i] >> 4];
+		s += d[p[i] & 15];
+	}
+	return s;
+}
+
+static void LoadLoginLocked()
+{
+	if(g_loaded)
+		return;
+	g_loaded = true;
+	FILE *f = _wfopen(LoginPath().c_str(), L"rb");
+	if(!f)
+		return;
+	std::string blob;
+	char buf[4096];
+	size_t n;
+	while((n = fread(buf, 1, sizeof(buf), f)) > 0)
+		blob.append(buf, n);
+	fclose(f);
+	DATA_BLOB in{(DWORD)blob.size(), (BYTE *)blob.data()}, out{};
+	if(!CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, 0, &out))
+	{
+		Log("PSN: the saved sign-in can't be read (other Windows user?)");
+		return;
+	}
+	std::string text((char *)out.pbData, out.cbData);
+	SecureZeroMemory(out.pbData, out.cbData);
+	LocalFree(out.pbData);
+	g_refresh = JsonField(text, "refresh");
+	g_account = JsonField(text, "account");
+	g_online_id = JsonField(text, "online_id");
+	SecureZeroMemory(text.data(), text.size());
+}
+
+static void SaveLoginLocked()
+{
+	auto esc = [](const std::string &v) {
+		std::string o;
+		for(char c : v)
+			if(c != '"' && c != '\\')
+				o += c;
+		return o;
+	};
+	std::string text = "{\"refresh\": \"" + esc(g_refresh) + "\", \"account\": \"" + esc(g_account) + "\", \"online_id\": \"" + esc(g_online_id) + "\"}";
+	DATA_BLOB in{(DWORD)text.size(), (BYTE *)text.data()}, out{};
+	BOOL ok = CryptProtectData(&in, L"FoxPlay PlayStation sign-in", nullptr, nullptr, nullptr, 0, &out);
+	SecureZeroMemory(text.data(), text.size());
+	if(!ok)
+	{
+		Log("PSN: couldn't encrypt the sign-in (%lu)", GetLastError());
+		return;
+	}
+	std::wstring tmp = LoginPath() + L".tmp";
+	FILE *f = _wfopen(tmp.c_str(), L"wb");
+	if(f)
+	{
+		fwrite(out.pbData, 1, out.cbData, f);
+		fclose(f);
+		MoveFileExW(tmp.c_str(), LoginPath().c_str(), MOVEFILE_REPLACE_EXISTING);
+	}
+	LocalFree(out.pbData);
+}
+
+// sign-in finished (or renewed): remember it
+static void StoreLogin(const std::string &refresh, const std::string &access, int expires_s, const std::string *account, const std::string *online_id)
+{
+	std::lock_guard<std::mutex> g(g_login_mutex);
+	LoadLoginLocked();
+	if(!refresh.empty())
+		g_refresh = refresh;
+	if(account)
+		g_account = *account;
+	if(online_id)
+		g_online_id = *online_id;
+	g_access = access;
+	g_access_until = (double)GetTickCount64() + std::max(0, expires_s - 120) * 1000.0;
+	SaveLoginLocked();
+}
+
+bool PsnSignedIn()
+{
+	if(TestEnv("FOXPLAY_TEST_SIGNEDIN"))
+		return true;   // test hook: looks signed in (nothing is read or written)
+	std::lock_guard<std::mutex> g(g_login_mutex);
+	LoadLoginLocked();
+	return !g_refresh.empty();
+}
+
+std::string PsnOnlineId()
+{
+	if(TestEnv("FOXPLAY_TEST_SIGNEDIN"))
+		return "TestPlayer";
+	std::lock_guard<std::mutex> g(g_login_mutex);
+	LoadLoginLocked();
+	return g_online_id;
+}
+
+std::string PsnAccountIdB64()
+{
+	std::lock_guard<std::mutex> g(g_login_mutex);
+	LoadLoginLocked();
+	return g_account;
+}
+
+void PsnSignOut()
+{
+	std::lock_guard<std::mutex> g(g_login_mutex);
+	SecureZeroMemory(g_refresh.data(), g_refresh.size());
+	SecureZeroMemory(g_access.data(), g_access.size());
+	g_refresh.clear();
+	g_access.clear();
+	g_account.clear();
+	g_online_id.clear();
+	g_access_until = 0;
+	g_loaded = true;
+	DeleteFileW(LoginPath().c_str());
+	DeleteFileW((LoginPath() + L".tmp").c_str());
+	Log("PSN: signed out");
+}
+
+bool PsnAccessToken(std::string *token, std::string *error)
+{
+	std::string refresh;
+	{
+		std::lock_guard<std::mutex> g(g_login_mutex);
+		LoadLoginLocked();
+		if(g_refresh.empty())
+		{
+			*error = "Sign in with PlayStation first (Settings \xE2\x86\x92 Play away from home).";
+			return false;
+		}
+		if(!g_access.empty() && (double)GetTickCount64() < g_access_until)
+		{
+			*token = g_access;
+			return true;
+		}
+		refresh = g_refresh;
+	}
+	std::string body = "grant_type=refresh_token&refresh_token=" + UrlEncode(refresh) + "&scope=" + UrlEncode(kScope)
+		+ "&redirect_uri=" + UrlEncode(Narrow(kRedirect));
+	std::string resp;
+	int st = Https(L"POST", kTokenUrl, BasicAuth() + "Content-Type: application/x-www-form-urlencoded\r\n", body, &resp);
+	std::string tok = JsonField(resp, "access_token");
+	if(st == 0)
+	{
+		*error = "Can't reach PlayStation Network. Check this PC's internet connection.";
+		return false;
+	}
+	if(st != 200 || tok.empty())
+	{
+		Log("PSN: renewing the sign-in failed (HTTP %d)", st);
+		*error = "Sony asks you to sign in again (Settings \xE2\x86\x92 Play away from home).";
+		return false;
+	}
+	int exp = atoi(JsonField(resp, "expires_in").c_str());
+	StoreLogin(JsonField(resp, "refresh_token"), tok, exp > 0 ? exp : 3600, nullptr, nullptr);
+	*token = tok;
+	return true;
+}
+
+bool PsnListDevices(const std::string &token, std::vector<PsnDevice> *out)
+{
+	ChiakiHolepunchDeviceInfo *list = nullptr;
+	size_t n = 0;
+	ChiakiErrorCode e = chiaki_holepunch_list_devices(token.c_str(), CHIAKI_HOLEPUNCH_CONSOLE_TYPE_PS5, &list, &n, ChiakiLogger());
+	if(e != CHIAKI_ERR_SUCCESS)
+	{
+		Log("PSN: listing consoles failed: %s", chiaki_error_string(e));
+		return false;
+	}
+	for(size_t i = 0; i < n; i++)
+	{
+		PsnDevice d;
+		d.name = std::string(list[i].device_name, strnlen(list[i].device_name, sizeof(list[i].device_name)));
+		memcpy(d.uid, list[i].device_uid, sizeof(d.uid));
+		d.remote_play = list[i].remoteplay_enabled;
+		out->push_back(d);
+	}
+	chiaki_holepunch_free_device_list(&list);
+	return true;
+}
+
+std::string PsnUidHex(const uint8_t uid[32]) { return HexOf(uid, 32); }
 
 // ---------------------------------------------------------------- WebView2 sign-in window
 
@@ -371,13 +573,15 @@ std::vector<PsnDevice> Psn::Devices()
 	return devices;
 }
 
-bool Psn::TakeResult(ChiakiRegisteredHost *out, std::string *ip)
+bool Psn::TakeResult(ChiakiRegisteredHost *out, std::string *ip, std::string *psn_uid)
 {
 	std::lock_guard<std::mutex> g(mutex);
 	if(!result_ready)
 		return false;
 	*out = result;
 	*ip = pair_ip;
+	if(psn_uid)
+		*psn_uid = result_uid;
 	result_ready = false;
 	return true;
 }
@@ -425,6 +629,8 @@ void Psn::SignInThread(HWND owner)
 	std::string resp;
 	int st = Https(L"POST", kTokenUrl, BasicAuth() + "Content-Type: application/x-www-form-urlencoded\r\n", body, &resp);
 	std::string tok = JsonField(resp, "access_token");
+	std::string refresh = JsonField(resp, "refresh_token");
+	int expires = atoi(JsonField(resp, "expires_in").c_str());
 	if(st != 200 || tok.empty())
 	{
 		Fail("Sony didn't accept the sign-in (HTTP " + std::to_string(st) + "). Try again.");
@@ -434,6 +640,7 @@ void Psn::SignInThread(HWND owner)
 	resp.clear();
 	st = Https(L"GET", std::wstring(kTokenUrl) + L"/" + Widen(tok), BasicAuth(), "", &resp);
 	std::string uid = JsonField(resp, "user_id");
+	std::string online_id = JsonField(resp, "online_id");
 	if(st != 200 || uid.empty())
 	{
 		Fail("Couldn't read your PSN account (HTTP " + std::to_string(st) + ").");
@@ -466,6 +673,10 @@ void Psn::SignInThread(HWND owner)
 	else
 		Log("PSN: listing consoles failed: %s", chiaki_error_string(e));
 	Log("PSN: signed in, %zu PS5 linked to the account", found.size());
+	{
+		std::string acc_b64 = b64;
+		StoreLogin(refresh, tok, expires > 0 ? expires : 3600, &acc_b64, &online_id);   // stay signed in (encrypted)
+	}
 	{
 		std::lock_guard<std::mutex> g(mutex);
 		account = b64;
@@ -604,6 +815,7 @@ void Psn::PairThread(PsnDevice device, std::string ip)
 	{
 		std::lock_guard<std::mutex> g(mutex);
 		result = wait.host;
+		result_uid = HexOf(device.uid, sizeof(device.uid));
 		pair_ip = ip;
 		result_ready = true;
 		token.clear();   // not needed anymore

@@ -48,6 +48,8 @@ struct Settings
 	// misc
 	std::string selected_console;   // MAC of the console the Play button uses
 	bool auto_update = true;
+	bool internet_play = true;      // connect through PlayStation Network when the PS5 isn't on this network
+	int internet_bitrate_kbps = 15000;   // upper limit away from home (home upload speeds are the bottleneck)
 	int replay_seconds = 0;         // instant replay length (0 = off, 15 / 30 / 60): keeps the stream to save clips        // check GitHub releases for a newer FoxPlay (at start, then every 6 hours)
 
 	void Load();

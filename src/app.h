@@ -166,7 +166,11 @@ private:
 	void HandleKey(const SDL_KeyboardEvent &k);
 	void UpdateFlow();
 	void HandleStreamEvents();
-	void Connect(const std::string &ip);
+	void Connect(const std::string &ip, bool internet = false);
+public:
+	bool session_internet = false;   // this session goes through PlayStation Network
+	bool AwayFromHome();             // the selected PS5 isn't on this network, but can be reached over the internet
+private:
 	void EndStream(const std::string &message, bool error);
 	void FinishDisconnect();
 	void RenderFrame(bool streaming_frame);

@@ -1285,6 +1285,11 @@ static void DrawSettings(App &app)
 	BeginCard("##updates");
 	{
 		changed |= Toggle("Check for updates automatically", &s.auto_update, "Looks for a new FoxPlay on GitHub when it starts and every 6 hours");
+		if(Toggle("Detailed log", &s.detailed_log, "Records every connection step in the log file, for solving connection problems. Never includes passwords or sign-in tokens."))
+		{
+			ChiakiDetailedLog(s.detailed_log);
+			changed = true;
+		}
 		Updater &u = app.updater;
 		Updater::State us = u.GetState();
 		std::string line;

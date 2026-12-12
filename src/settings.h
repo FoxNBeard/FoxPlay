@@ -48,6 +48,7 @@ struct Settings
 	// misc
 	std::string selected_console;   // MAC of the console the Play button uses
 	bool auto_update = true;
+	bool detailed_log = true;       // full connection detail in foxplay.log (for troubleshooting)
 	int view_button = 0;            // Xbox / other pads: View sends 0 = touchpad click, 1 = Create
 	bool internet_play = true;      // connect through PlayStation Network when the PS5 isn't on this network
 	int internet_bitrate_kbps = 15000;   // upper limit away from home (home upload speeds are the bottleneck)

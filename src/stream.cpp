@@ -208,6 +208,7 @@ void Stream::PrepThread(Console c, ChiakiConnectInfo info)
 	if(chiaki_base64_decode(acc.c_str(), acc.size(), acc_bytes, &acc_size) == CHIAKI_ERR_SUCCESS && acc_size == CHIAKI_PSN_ACCOUNT_ID_SIZE)
 		memcpy(info.psn_account_id, acc_bytes, CHIAKI_PSN_ACCOUNT_ID_SIZE);
 
+	Log("Internet: PS5 id %s... (%s)", PsnUidHex(uid).substr(0, 8).c_str(), c.psn_uid.empty() ? "looked up" : "remembered from pairing");
 	ChiakiHolepunchSession hp = chiaki_holepunch_session_init(tok.c_str(), ChiakiLogger());
 	if(!hp)
 		return fail("Couldn't start a PlayStation Network session.");

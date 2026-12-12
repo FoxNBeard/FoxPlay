@@ -45,6 +45,7 @@ bool App::Init()
 	LogInit();
 	Log("FoxPlay %s starting", FOXPLAY_VERSION);
 	GetSettings().Load();
+	ChiakiDetailedLog(GetSettings().detailed_log);
 	LoadConsoles();
 	chiaki_lib_init();
 

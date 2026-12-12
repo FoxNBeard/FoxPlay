@@ -1,4 +1,5 @@
 #include "applog.h"
+#include <cstring>
 
 #include <windows.h>
 #include <shlobj.h>
@@ -29,8 +30,23 @@ std::wstring KnownFolder(REFKNOWNFOLDERID id, const wchar_t *sub)
 	return r;
 }
 
+// detailed messages that repeat for every frame or packet while streaming: never written
+static const char *kNoisy[] = { "Added reference", "Skipping P-frame", "Takion received data ack", "Sending Congestion Control",
+	"StreamConnection received data with msg.type", "StreamConnection measured bitrate", "StreamConnection sent heartbeat", "GMAC",
+	"Pad info packet", "Received notification of type", "PING", "PONG" };
+static long long g_detail_bytes = 0;
+
 void ChiakiCb(ChiakiLogLevel level, const char *msg, void *)
 {
+	if(level == CHIAKI_LOG_VERBOSE || level == CHIAKI_LOG_DEBUG)
+	{
+		for(const char *n : kNoisy)
+			if(strstr(msg, n))
+				return;
+		g_detail_bytes += (long long)strlen(msg);
+		if(g_detail_bytes > 20ll * 1024 * 1024)
+			return;   // safety cap: at most ~20 MB of detail per run
+	}
 	Log("[chiaki %c] %s", chiaki_log_level_char(level), msg);
 }
 } // namespace
@@ -83,10 +99,18 @@ void LogInit()
 	std::wstring old = LocalDataDir() + (test ? L"\\foxplay-test.prev.log" : L"\\foxplay.prev.log");
 	MoveFileExW(path.c_str(), old.c_str(), MOVEFILE_REPLACE_EXISTING);
 	g_file = _wfopen(path.c_str(), L"w");
-	chiaki_log_init(&g_chiaki_log, CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO, ChiakiCb, nullptr);
+	chiaki_log_init(&g_chiaki_log, TestEnv("FOXPLAY_VERBOSE") ? CHIAKI_LOG_ALL : (CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO), ChiakiCb, nullptr);
 }
 
 ChiakiLog *ChiakiLogger() { return &g_chiaki_log; }
+
+void ChiakiDetailedLog(bool on)
+{
+	if(TestEnv("FOXPLAY_VERBOSE"))
+		on = true;
+	chiaki_log_set_level(&g_chiaki_log, on ? (CHIAKI_LOG_VERBOSE | CHIAKI_LOG_INFO | CHIAKI_LOG_WARNING | CHIAKI_LOG_ERROR)
+		: (CHIAKI_LOG_ERROR | CHIAKI_LOG_WARNING | CHIAKI_LOG_INFO));
+}
 
 void Log(const char *fmt, ...)
 {

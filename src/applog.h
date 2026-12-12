@@ -13,6 +13,7 @@ void LogInit();
 void Log(const char *fmt, ...);
 std::vector<std::string> LogTail(size_t n);
 ChiakiLog *ChiakiLogger();
+void ChiakiDetailedLog(bool on);   // Settings > Detailed log: every connection step (no passwords or sign-in tokens)
 
 std::wstring AppDataDir();      // %APPDATA%\FoxPlay (settings)
 std::wstring LocalDataDir();    // %LOCALAPPDATA%\FoxPlay (logs)

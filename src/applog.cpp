@@ -1,4 +1,5 @@
 #include "applog.h"
+#include <cctype>
 #include <cstring>
 
 #include <windows.h>
@@ -34,10 +35,44 @@ std::wstring KnownFolder(REFKNOWNFOLDERID id, const wchar_t *sub)
 static const char *kNoisy[] = { "Added reference", "Skipping P-frame", "Takion received data ack", "Sending Congestion Control",
 	"StreamConnection received data with msg.type", "StreamConnection measured bitrate", "StreamConnection sent heartbeat", "GMAC",
 	"Pad info packet", "Received notification of type", "PING", "PONG" };
+// repeat every few seconds or for every network packet, at any level
+static const char *kRepeat[] = { "Sending Message:", "Receiving message:", "Pushed seq num", "Acked seq num",
+	"Ctrl sending message type 1fe", "Ctrl received message of type 0xfe", "Ctrl received Heartbeat", "received connection quality",
+	"WebSocket frame of length 0 " };
 static long long g_detail_bytes = 0;
+
+// raw byte dumps ("offset 0  1  2 ..." and the rows under it, or long hex strings): noise, and they can
+// contain the PS5 pairing key, so they are never written
+bool IsHexDump(const char *m)
+{
+	if(!strncmp(m, "offset 0  1", 11))
+		return true;
+	const char *p = m;
+	while(*p == ' ')
+		p++;
+	const char *d = p;
+	while(isxdigit((unsigned char)*p))
+		p++;
+	if(p > d && p - m >= 6 && p[0] == ' ' && isxdigit((unsigned char)p[1]) && isxdigit((unsigned char)p[2]) && p[3] == ' ')
+		return true;
+	size_t n = strlen(m);
+	if(n >= 32)
+	{
+		for(size_t i = 0; i < n; i++)
+			if(!isxdigit((unsigned char)m[i]))
+				return false;
+		return true;
+	}
+	return false;
+}
 
 void ChiakiCb(ChiakiLogLevel level, const char *msg, void *)
 {
+	if(IsHexDump(msg))
+		return;
+	for(const char *n : kRepeat)
+		if(strstr(msg, n))
+			return;
 	if(level == CHIAKI_LOG_VERBOSE || level == CHIAKI_LOG_DEBUG)
 	{
 		for(const char *n : kNoisy)

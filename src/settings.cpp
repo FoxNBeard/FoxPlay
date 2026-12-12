@@ -109,7 +109,7 @@ void Settings::Load()
 	Get(j, "replay_seconds", replay_seconds);
 	Get(j, "internet_play", internet_play);
 	Get(j, "view_button", view_button);
-	Get(j, "detailed_log", detailed_log);
+	Get(j, "detailed_logging", detailed_log);
 	view_button = view_button == 1 ? 1 : 0;
 	Get(j, "internet_bitrate_kbps", internet_bitrate_kbps);
 	internet_bitrate_kbps = std::clamp(internet_bitrate_kbps, 3000, 50000);
@@ -127,7 +127,7 @@ void Settings::Save() const
 		{"show_stats", show_stats}, {"audio_buffer_ms", audio_buffer_ms},
 		{"dualsense_features", dualsense_features}, {"rumble_strength", rumble_strength},
 		{"selected_console", selected_console}, {"auto_update", auto_update}, {"replay_seconds", replay_seconds}, {"active_profile", active_profile},
-		{"internet_play", internet_play}, {"view_button", view_button}, {"detailed_log", detailed_log}, {"internet_bitrate_kbps", internet_bitrate_kbps},
+		{"internet_play", internet_play}, {"view_button", view_button}, {"detailed_logging", detailed_log}, {"internet_bitrate_kbps", internet_bitrate_kbps},
 	};
 	WriteOpts(j, opts);
 	json pa = json::array();
